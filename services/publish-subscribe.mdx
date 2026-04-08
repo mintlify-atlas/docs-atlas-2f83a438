@@ -1,0 +1,412 @@
+---
+title: "Publish/subscribe"
+description: "Distributed messaging primitives for broadcasting and routing messages across Redis or Valkey nodes, from basic pub/sub to reliable at-least-once delivery."
+---
+
+Redisson provides several pub/sub abstractions that build on Redis and Valkey's native messaging capabilities. They range from simple fire-and-forget topic messaging to fully reliable, at-least-once delivery with acknowledgments and dead-letter topics.
+
+<Note>
+All listeners are **re-subscribed automatically** after reconnection or failover. Messages sent during a connection absence are lost for standard topics — use [Reliable pub/sub](#reliable-pubsub) if you need guaranteed delivery.
+</Note>
+
+---
+
+## Topic (RTopic)
+
+`RTopic` is the foundational pub/sub primitive. Publishers and subscribers identify a channel by name. Multiple `RTopic` instances sharing the same name — across any number of JVMs — receive every published message.
+
+<Tabs>
+  <Tab title="Sync">
+    ```java
+    // Subscriber side
+    RTopic topic = redisson.getTopic("myTopic");
+    int listenerId = topic.addListener(SomeObject.class, new MessageListener<SomeObject>() {
+        @Override
+        public void onMessage(CharSequence channel, SomeObject message) {
+            // handle message
+        }
+    });
+
+    // Publisher side (any thread or JVM)
+    RTopic topic = redisson.getTopic("myTopic");
+    long clientsReceivedMessage = topic.publish(new SomeObject());
+    ```
+  </Tab>
+  <Tab title="Async">
+    ```java
+    RTopicAsync topic = redisson.getTopic("myTopic");
+    RFuture<Integer> listenerFuture = topic.addListenerAsync(SomeObject.class, new MessageListener<SomeObject>() {
+        @Override
+        public void onMessage(CharSequence channel, SomeObject message) {
+            // handle message
+        }
+    });
+
+    // Publisher side
+    RTopicAsync topic = redisson.getTopic("myTopic");
+    RFuture<Long> publishFuture = topic.publishAsync(new SomeObject());
+    ```
+  </Tab>
+  <Tab title="Reactive">
+    ```java
+    RedissonReactiveClient redisson = redissonClient.reactive();
+    RTopicReactive topic = redisson.getTopic("myTopic");
+    Mono<Integer> listenerMono = topic.addListener(SomeObject.class, new MessageListener<SomeObject>() {
+        @Override
+        public void onMessage(CharSequence channel, SomeObject message) {
+            // handle message
+        }
+    });
+
+    // Publisher side
+    RTopicReactive topic = redisson.getTopic("myTopic");
+    Mono<Long> publishMono = topic.publish(new SomeObject());
+    ```
+  </Tab>
+</Tabs>
+
+To remove a listener, use the ID returned by `addListener`:
+
+```java
+topic.removeListener(listenerId);
+```
+
+<Note>
+Redisson PRO provides `RClusteredTopic` which distributes a topic across all cluster nodes for higher throughput and resilience. See [Redisson PRO](https://redisson.pro/feature-comparison.html) for details.
+</Note>
+
+---
+
+## Sharded topic (RShardedTopic)
+
+`RShardedTopic` uses Redis and Valkey's **sharded pub/sub** mechanism (available in cluster mode). Unlike `RTopic`, messages are processed only on the cluster node that owns the topic name — they are not broadcast across all nodes. This significantly reduces inter-node network traffic and CPU load.
+
+<Note>
+`RShardedTopic` requires a Redis or Valkey cluster. Subscribers and publishers for the same topic name are automatically routed to the correct shard.
+</Note>
+
+<Tabs>
+  <Tab title="Sync">
+    ```java
+    // Subscriber
+    RShardedTopic topic = redisson.getShardedTopic("myTopic");
+    int listenerId = topic.addListener(SomeObject.class, new MessageListener<SomeObject>() {
+        @Override
+        public void onMessage(CharSequence channel, SomeObject message) {
+            // handle message
+        }
+    });
+
+    // Publisher
+    RShardedTopic topic = redisson.getShardedTopic("myTopic");
+    long clientsReceivedMessage = topic.publish(new SomeObject());
+    ```
+  </Tab>
+  <Tab title="Async">
+    ```java
+    RShardedTopicAsync topic = redisson.getShardedTopic("myTopic");
+    RFuture<Integer> listenerFuture = topic.addListenerAsync(SomeObject.class, new MessageListener<SomeObject>() {
+        @Override
+        public void onMessage(CharSequence channel, SomeObject message) {
+            // handle message
+        }
+    });
+
+    // Publisher
+    RShardedTopicAsync topic = redisson.getShardedTopic("myTopic");
+    RFuture<Long> publishFuture = topic.publishAsync(new SomeObject());
+    ```
+  </Tab>
+  <Tab title="Reactive">
+    ```java
+    RedissonReactiveClient redisson = redissonClient.reactive();
+    RShardedTopicReactive topic = redisson.getShardedTopic("myTopic");
+    Mono<Integer> listenerMono = topic.addListener(SomeObject.class, new MessageListener<SomeObject>() {
+        @Override
+        public void onMessage(CharSequence channel, SomeObject message) {
+            // handle message
+        }
+    });
+
+    // Publisher
+    RShardedTopicReactive topic = redisson.getShardedTopic("myTopic");
+    Mono<Long> publishMono = topic.publish(new SomeObject());
+    ```
+  </Tab>
+</Tabs>
+
+---
+
+## Pattern topic (RPatternTopic)
+
+`RPatternTopic` lets a single subscriber listen to multiple topics matched by a glob-style pattern. It uses Redis `PSUBSCRIBE` internally and automatically re-subscribes after reconnection.
+
+**Pattern syntax examples:**
+
+| Pattern | Matches |
+|---|---|
+| `topic?` | `topic1`, `topicA`, … |
+| `topic?_my` | `topic_my`, `topic123_my`, … |
+| `topic[ae]` | `topica` and `topice` only |
+
+<Tabs>
+  <Tab title="Sync">
+    ```java
+    RPatternTopic patternTopic = redisson.getPatternTopic("topic*");
+    int listenerId = patternTopic.addListener(Message.class, new PatternMessageListener<Message>() {
+        @Override
+        public void onMessage(CharSequence pattern, CharSequence channel, Message msg) {
+            // pattern = "topic*", channel = actual matched channel name
+        }
+    });
+    ```
+  </Tab>
+  <Tab title="Async">
+    ```java
+    RPatternTopicAsync patternTopic = redisson.getPatternTopic("topic*");
+    RFuture<Integer> listenerFuture = patternTopic.addListenerAsync(Message.class, new PatternMessageListener<Message>() {
+        @Override
+        public void onMessage(CharSequence pattern, CharSequence channel, Message msg) {
+            // handle message
+        }
+    });
+    ```
+  </Tab>
+  <Tab title="Reactive">
+    ```java
+    RedissonReactiveClient redisson = redissonClient.reactive();
+    RTopicReactive patternTopic = redisson.getPatternTopic("topic*");
+    Mono<Integer> listenerMono = patternTopic.addListener(Message.class, new PatternMessageListener<Message>() {
+        @Override
+        public void onMessage(CharSequence pattern, CharSequence channel, Message msg) {
+            // handle message
+        }
+    });
+    ```
+  </Tab>
+</Tabs>
+
+---
+
+## Reliable pub/sub (RReliablePubSubTopic)
+
+<Note>
+Reliable pub/sub is available only in **Redisson PRO**.
+</Note>
+
+`RReliablePubSubTopic` provides a fully reliable messaging layer built on top of Redis or Valkey. Unlike native pub/sub, it guarantees **message delivery**, supports **acknowledgments**, **dead-letter topics**, **message priorities**, **delays**, and **FIFO ordering**.
+
+### Core model
+
+The reliable pub/sub follows a **topic → subscription → consumer** hierarchy:
+
+- **Topic** — stores and manages messages
+- **Subscription** — maintains an independent read offset; multiple subscriptions on one topic each receive all messages
+- **Consumer** — processes messages from a subscription (pull or push model)
+
+### Pub/sub patterns
+
+**Many-to-one** — Multiple publishers, single subscription, single consumer. Useful for log/event aggregation.
+
+**Many-to-many** — Multiple publishers, single subscription, multiple consumers sharing messages for parallel processing.
+
+**One-to-many (fan-out)** — Single publisher, multiple subscriptions, each subscription delivers all messages to its own consumer(s).
+
+### Configuration
+
+```java
+RReliablePubSubTopic<MyObject> topic = redisson.getReliablePubSubTopic("mytopic");
+
+topic.setConfig(TopicConfig.defaults()
+    .deliveryLimit(4)
+    .visibility(Duration.ofSeconds(60))
+    .timeToLive(Duration.ofHours(24))
+    .maxSize(10000)
+    .retentionMode(RetentionMode.SUBSCRIPTION_REQUIRED_DELETE_PROCESSED));
+```
+
+Key `TopicConfig` settings:
+
+| Setting | Description | Default |
+|---|---|---|
+| `visibility` | How long a polled message is invisible to other consumers | 30 seconds |
+| `timeToLive` | Message TTL; `0` = no expiration | 0 |
+| `maxMessageSize` | Maximum message size in bytes; `0` = no limit | 0 |
+| `maxSize` | Maximum messages in the topic; `0` = no limit | 0 |
+| `deliveryLimit` | Max delivery attempts before dead-lettering | 10 |
+| `retentionMode` | When messages are discarded | `SUBSCRIPTION_OPTIONAL_RETAIN_ALL` |
+
+### Creating subscriptions
+
+```java
+RReliablePubSubTopic<MyObject> topic = redisson.getReliablePubSubTopic("mytopic");
+
+// auto-generated subscription name
+Subscription<MyObject> sub1 = topic.createSubscription();
+
+// named subscription with full options
+Subscription<MyObject> sub2 = topic.createSubscription(
+    SubscriptionConfig.name("my-subscription")
+        .deadLetterTopicName("mytopic-dlt")
+        .deliveryLimit(5)
+        .visibility(Duration.ofMinutes(2))
+        .position(Position.earliest()));
+
+// retrieve an existing subscription
+Subscription<MyObject> existing = topic.getSubscription("my-subscription");
+```
+
+### Publishing messages
+
+```java
+RReliablePubSubTopic<MyObject> topic = redisson.getReliablePubSubTopic("mytopic");
+MyObject data = new MyObject();
+
+// publish with full options
+Message<MyObject> msg = topic.publish(PublishArgs.messages(
+    MessageArgs.payload(data)
+        .deliveryLimit(10)
+        .timeToLive(Duration.ofDays(1))
+        .header("type", "order")
+        .delay(Duration.ofSeconds(30))
+        .priority(5)
+        .groupId("customer-123")
+        .deduplicationById("order-456", Duration.ofHours(1))));
+
+// publish a batch
+List<Message<MyObject>> msgs = topic.publishMany(PublishArgs.messages(
+    MessageArgs.payload(data1),
+    MessageArgs.payload(data2),
+    MessageArgs.payload(data3)));
+```
+
+### Consuming messages (pull consumer)
+
+Pull consumers retrieve messages on demand:
+
+```java
+Subscription<MyObject> sub = topic.getSubscription("my-subscription");
+PullConsumer<MyObject> consumer = sub.createPullConsumer();
+
+// non-blocking poll
+Message<MyObject> msg = consumer.pull();
+
+// long poll — wait up to 2 minutes
+Message<MyObject> msg = consumer.pull(PullArgs.defaults()
+    .timeout(Duration.ofMinutes(2))
+    .visibility(Duration.ofSeconds(30)));
+
+// batch poll
+List<Message<MyObject>> msgs = consumer.pullMany(PullArgs.defaults()
+    .count(50)
+    .timeout(Duration.ofMinutes(1)));
+```
+
+### Consuming messages (push consumer)
+
+Push consumers receive messages via a registered listener:
+
+```java
+PushConsumer<MyObject> consumer = sub.createPushConsumer(
+    ConsumerConfig.name("my-push-consumer"));
+
+consumer.registerListener(MessageListenerArgs.listener((message, acknowledgment) -> {
+    try {
+        MyObject data = message.getPayload();
+        // process message ...
+        acknowledgment.acknowledge(MessageAckArgs.ids(message.getId()));
+    } catch (TemporaryException e) {
+        acknowledgment.negativeAcknowledge(
+            MessageNegativeAckArgs.failed(message.getId())
+                .delay(Duration.ofSeconds(30)));
+    } catch (PermanentException e) {
+        acknowledgment.negativeAcknowledge(
+            MessageNegativeAckArgs.rejected(message.getId()));
+    }
+})
+.acknowledgeMode(AcknowledgeMode.MANUAL)
+.visibility(Duration.ofMinutes(1)));
+```
+
+### Acknowledgments
+
+```java
+// positive acknowledgment — removes message from subscription
+consumer.acknowledge(MessageAckArgs.ids(msg.getId()));
+
+// batch acknowledgment
+String[] ids = msgs.stream().map(Message::getId).toArray(String[]::new);
+consumer.acknowledge(MessageAckArgs.ids(ids));
+
+// negative — redeliver after 30 seconds
+consumer.negativeAcknowledge(
+    MessageNegativeAckArgs.failed(msg.getId())
+        .delay(Duration.ofSeconds(30)));
+
+// negative — reject and route to DLT
+consumer.negativeAcknowledge(
+    MessageNegativeAckArgs.rejected(msg.getId()));
+```
+
+### Dead letter topic (DLT)
+
+Messages that exceed their delivery limit or are explicitly rejected are moved to a Dead Letter Topic:
+
+```java
+Subscription<MyObject> sub = topic.createSubscription(
+    SubscriptionConfig.name("my-subscription")
+        .deadLetterTopicName("mytopic-dlt")
+        .deliveryLimit(3));
+
+// process failed messages from the DLT
+RReliablePubSubTopic<MyObject> dlt = redisson.getReliablePubSubTopic("mytopic-dlt");
+Subscription<MyObject> dltSub = dlt.createSubscription();
+PullConsumer<MyObject> dltConsumer = dltSub.createPullConsumer();
+
+List<Message<MyObject>> failedMsgs = dltConsumer.pullMany(PullArgs.defaults().count(100));
+for (Message<MyObject> msg : failedMsgs) {
+    analyzeFailedMessage(msg);
+    dltConsumer.acknowledge(MessageAckArgs.ids(msg.getId()));
+}
+```
+
+### Seek and replay
+
+Subscriptions track an independent read offset that can be repositioned:
+
+```java
+Subscription<MyObject> sub = topic.getSubscription("my-subscription");
+
+sub.seek(Position.latest());
+sub.seek(Position.earliest());
+sub.seek(Position.messageId("0a0c0127ddec23ff3496960478ae3304"));
+sub.seek(Position.timestamp(Instant.parse("2024-01-15T10:00:00Z")));
+```
+
+### Durability and synchronous replication
+
+Each pub/sub operation can specify synchronization behavior to ensure writes reach replica nodes before returning:
+
+```java
+topic.publish(PublishArgs.messages(MessageArgs.payload(data))
+    .syncMode(SyncMode.ACK_AOF)
+    .syncTimeout(Duration.ofSeconds(15))
+    .syncFailureMode(SyncFailureMode.LOG_WARNING));
+```
+
+| `SyncMode` | Behavior |
+|---|---|
+| `AUTO` | Waits for AOF persistence if enabled, otherwise waits for replica ACK |
+| `ACK` | Waits for replica nodes to acknowledge the write |
+| `ACK_AOF` | Waits for AOF persistence on primary and replicas (requires Redis 7.2+ or any Valkey) |
+
+---
+
+## Primitive comparison
+
+| Primitive | Delivery guarantee | Cluster optimization | Reliability |
+|---|---|---|---|
+| `RTopic` | At-most-once | Per key-slot node | Re-subscribes on reconnect |
+| `RShardedTopic` | At-most-once | Sharded (no broadcast) | Re-subscribes on reconnect |
+| `RPatternTopic` | At-most-once | Per key-slot node | Re-subscribes on reconnect |
+| `RReliablePubSubTopic` | At-least-once | Configurable | Acks, DLT, replay, persistence |

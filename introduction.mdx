@@ -1,0 +1,111 @@
+---
+title: "Introduction"
+description: "Redisson is the Java client and Real-Time Data Platform for Valkey and Redis, providing distributed objects, collections, locks, and services."
+---
+
+Redisson is the Java client and Real-Time Data Platform for [Valkey](https://valkey.io) and [Redis](https://redis.io). It provides an abstraction layer between Valkey or Redis and your Java code, allowing you to focus on data modeling and application logic rather than low-level protocol details.
+
+Instead of working with raw Redis commands, you work with standard Java types backed by Redis:
+
+- `RMap<K, V>` implements `java.util.concurrent.ConcurrentMap`
+- `RLock` implements `java.util.concurrent.locks.Lock`
+- `RExecutorService` implements `java.util.concurrent.ExecutorService`
+- `RList<V>` implements `java.util.List`
+
+<CardGroup cols={2}>
+  <Card title="Getting started" icon="rocket" href="/getting-started">
+    Install Redisson and connect to Redis or Valkey in minutes. Includes Maven and Gradle setup.
+  </Card>
+  <Card title="Configuration" icon="gear" href="/configuration">
+    Configure Single, Cluster, Sentinel, Replicated, Proxy, and more. YAML and programmatic options.
+  </Card>
+  <Card title="Data structures" icon="database" href="/data-structures/collections">
+    Distributed Map, Set, List, Queue, SortedSet, Stream, TimeSeries, and more.
+  </Card>
+  <Card title="Locks and synchronizers" icon="lock" href="/services/locks-and-synchronizers">
+    Distributed Lock, FairLock, ReadWriteLock, Semaphore, and CountDownLatch.
+  </Card>
+  <Card title="Spring integration" icon="leaf" href="/integrations/spring">
+    Spring Boot Starter, Spring Cache, Spring Session, Spring Data Redis, Spring Cloud Stream.
+  </Card>
+  <Card title="Cache API" icon="bolt" href="/integrations/cache-api">
+    JCache (JSR-107), Hibernate 2nd-level cache, MyBatis cache, Quarkus cache, Micronaut cache.
+  </Card>
+</CardGroup>
+
+## Supported deployment modes
+
+Redisson supports every major Redis and Valkey deployment topology:
+
+| Mode | Description |
+|------|-------------|
+| **Single** | Single Redis or Valkey node. Compatible with Azure Redis, Google Cloud Memorystore, IBM Cloud, and more. |
+| **Cluster** | Redis or Valkey Cluster with automatic topology discovery. Compatible with AWS ElastiCache, Amazon MemoryDB, Azure, Google Cloud, and Oracle OCI. |
+| **Sentinel** | Automatic failover using Redis or Valkey Sentinel for high availability. |
+| **Replicated** | Polls each node's role to detect failovers. Compatible with AWS ElastiCache (non-clustered) and Azure Redis. |
+| **Master-Slave** | Explicit master and slave addresses for read/write splitting. |
+| **Proxy** | Single or multiple databases behind a proxy, including active-active replication. Redisson PRO only. |
+| **Multi-Cluster** | Multiple Redis or Valkey Cluster setups with active-passive replication. Compatible with AWS ElastiCache Global Datastore. Redisson PRO only. |
+| **Multi-Sentinel** | Multiple Sentinel deployments with active-passive replication. Redisson PRO only. |
+
+## API styles
+
+All Redisson objects support four programming styles. You can switch between them without changing your object definitions or configuration:
+
+<CardGroup cols={2}>
+  <Card title="Synchronous and asynchronous" icon="code">
+    `RedissonClient` — synchronous calls return results directly; async calls return `CompletionStage<T>` for non-blocking composition.
+  </Card>
+  <Card title="Reactive Streams" icon="water">
+    `RedissonReactiveClient` — returns Project Reactor `Mono<T>` and `Flux<T>` types for fully reactive pipelines.
+  </Card>
+  <Card title="RxJava3" icon="circle-nodes">
+    `RedissonRxClient` — returns RxJava3 `Single<T>`, `Maybe<T>`, and `Flowable<T>` types.
+  </Card>
+  <Card title="Client-side caching" icon="server">
+    Local cached variants such as `RLocalCachedMap` reduce network round-trips by caching data in the JVM.
+  </Card>
+</CardGroup>
+
+```java
+// Sync and Async API
+RedissonClient redisson = Redisson.create(config);
+
+// Reactive API (Project Reactor)
+RedissonReactiveClient redissonReactive = redisson.reactive();
+
+// RxJava3 API
+RedissonRxClient redissonRx = redisson.rxJava();
+```
+
+## Key features
+
+- **Thread-safe** — all objects are safe for concurrent use across threads.
+- **JDK 1.8+** — compatible with Java 8 through the latest LTS releases.
+- **Android compatible** — works in Android environments.
+- **50+ distributed objects** — Maps, Sets, Lists, Queues, Bloom Filters, HyperLogLog, TimeSeries, Streams, and more.
+- **Distributed coordination** — Lock, FairLock, MultiLock, ReadWriteLock, Semaphore, CountDownLatch, Rate Limiter.
+- **Pub/Sub messaging** — Topic, Reliable Topic, and Sharded Topic.
+- **Distributed services** — Remote Service, Live Object Service, Executor Service, Scheduler Service, MapReduce.
+- **Framework integrations** — Spring Boot, Spring Cache, Spring Session, Hibernate, JCache, Quarkus, Micronaut, Helidon, Tomcat.
+- **Multiple codecs** — Kryo5 (default), Jackson JSON, Avro, CBOR, MsgPack, Protobuf, LZ4, Snappy, and JDK Serialization.
+- **SSL support** — configurable TLS with JDK or OpenSSL (via Netty tcnative).
+- **Auto-reconnection** — automatic connection recovery and command retry with configurable backoff strategies.
+- **Lua scripting** — most operations use server-side Lua scripts for atomicity and performance.
+- **RESP3 protocol** — opt in to the latest Redis protocol for improved data type support.
+
+## Redisson PRO vs. Community Edition
+
+The Community Edition (Apache 2.0 license) covers the full set of features described in these docs. [Redisson PRO](https://redisson.pro/feature-comparison.html) adds enterprise capabilities including:
+
+- Proxy mode, Multi-Cluster mode, Multi-Sentinel mode
+- Data partitioning for Maps, Sets, and BitSets
+- Local cache with Caffeine backend
+- AES password encryption for configuration files
+- Micrometer statistics and observability
+- Enhanced performance modes
+- Commercial support
+
+<Tip>
+  Compare all features at [redisson.pro/feature-comparison.html](https://redisson.pro/feature-comparison.html).
+</Tip>

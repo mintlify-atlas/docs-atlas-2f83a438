@@ -1,0 +1,784 @@
+---
+title: "Configuration"
+description: "Configure Redisson programmatically or via YAML for Single, Cluster, Sentinel, Replicated, Master-Slave, Proxy, Multi-Cluster, and Multi-Sentinel modes."
+---
+
+Redisson can be configured programmatically using the `Config` Java object, or declaratively using a YAML file. Both approaches support the same settings.
+
+## Programmatic configuration
+
+Create a `Config` object, apply settings, and pass it to `Redisson.create()`:
+
+```java
+Config config = new Config();
+config.setTransportMode(TransportMode.EPOLL);
+config.useClusterServers()
+      // use "redis://" for Redis connection
+      // use "valkey://" for Valkey connection
+      // use "valkeys://" for Valkey SSL connection
+      // use "rediss://" for Redis SSL connection
+      .addNodeAddress("redis://127.0.0.1:7181");
+
+RedissonClient redisson = Redisson.create(config);
+```
+
+## YAML configuration
+
+### Reading from a YAML file
+
+Store your configuration in a YAML file and load it at startup:
+
+```java
+Config config = Config.fromYAML(new File("config-file.yaml"));
+RedissonClient redisson = Redisson.create(config);
+```
+
+### Exporting to YAML
+
+Export an existing `Config` object to a YAML string:
+
+```java
+Config config = new Config();
+// ... apply settings
+String yamlFormat = config.toYAML();
+```
+
+### Variable substitution
+
+Parameterize YAML configuration using `${variable_name}` syntax. Variables are resolved in this order (later sources take precedence):
+
+1. Environment variables
+2. Java system properties
+
+```yaml
+singleServerConfig:
+  address: "redis://127.0.0.1:${REDIS_PORT}"
+```
+
+Default values follow shell syntax:
+
+```yaml
+singleServerConfig:
+  address: "redis://127.0.0.1:${REDIS_PORT:-6379}"
+```
+
+### Password encryption
+
+<Note>
+  AES password encryption is available only in [Redisson PRO](https://redisson.pro/feature-comparison.html).
+</Note>
+
+Redisson supports AES/GCM/NoPadding encryption for passwords in YAML configuration files. Use the `PasswordCipher` utility to encrypt:
+
+```bash
+java -cp redisson-all.jar org.redisson.config.PasswordCipher encode pass123 secret_key.txt
+# Output: {aes}AuWmZDUXBTHBSaBXjqgsL4rXF+c2XcCmXwBr/pyLy9K651I0syX7FFkLEkuq1/rJHvZAyeeEIw==
+```
+
+Reference the encrypted password and secret key file in your YAML:
+
+```yaml
+singleServerConfig:
+  address: "rediss://127.0.0.1:6379"
+password: "{aes}h8/9bGMTf809PxsBL4JlKAbFffaMtcr1/SFdXBcWySaxETKylJziUM23oWxGAmSZHkm+y/yTRg=="
+sslTruststore: file:truststore
+sslTruststorePassword: "{aes}djXKclV2zFMc/tZdnntaTx2bRD3eJ1vtJSJFcBfp/9ZPzsnUw5f7zZXzwbbg2jPCr24TiJb7bQ=="
+secretKey: file:secret_key
+```
+
+---
+
+## Connection modes
+
+### Single mode
+
+Connects to a single Redis or Valkey node. Compatible with Azure Redis Cache, Google Cloud Memorystore, IBM Cloud Databases for Redis, and Redis on SAP BTP.
+
+<CodeGroup>
+
+```java Programmatic
+// Connects to 127.0.0.1:6379 by default
+RedissonClient redisson = Redisson.create();
+
+// Or with explicit address
+Config config = new Config();
+// use "valkey+uds://" for Valkey Unix Domain Socket
+// use "valkey://" for Valkey, "valkeys://" for Valkey SSL
+// use "redis+uds://" for Redis Unix Domain Socket
+// use "redis://" for Redis, "rediss://" for Redis SSL
+config.useSingleServer().setAddress("redis://myredisserver:6379");
+RedissonClient redisson = Redisson.create(config);
+```
+
+```yaml YAML
+---
+singleServerConfig:
+  idleConnectionTimeout: 10000
+  connectTimeout: 10000
+  timeout: 3000
+  retryAttempts: 4
+  retryDelay: !<org.redisson.config.EqualJitterDelay> {baseDelay: PT1S, maxDelay: PT2S}
+  reconnectionDelay: !<org.redisson.config.EqualJitterDelay> {baseDelay: PT0.1S, maxDelay: PT10S}
+  subscriptionsPerConnection: 5
+  clientName: null
+  address: "redis://127.0.0.1:6379"
+  subscriptionConnectionMinimumIdleSize: 1
+  subscriptionConnectionPoolSize: 50
+  connectionMinimumIdleSize: 24
+  connectionPoolSize: 64
+  database: 0
+  dnsMonitoringInterval: 5000
+password: null
+username: null
+threads: 16
+nettyThreads: 32
+codec: !<org.redisson.codec.Kryo5Codec> {}
+transportMode: "NIO"
+```
+
+</CodeGroup>
+
+Activate with: `SingleServerConfig singleConfig = config.useSingleServer();`
+
+Key settings for single mode:
+
+| Setting | Default | Description |
+|---------|---------|-------------|
+| `address` | — | Server address in `host:port` format. Use `rediss://` for SSL. |
+| `connectionMinimumIdleSize` | `24` | Minimum idle connections in the pool. |
+| `connectionPoolSize` | `64` | Maximum connection pool size. |
+| `database` | `0` | Database index. |
+| `dnsMonitoringInterval` | `5000` | DNS change monitoring interval in milliseconds. Set `-1` to disable. |
+| `subscriptionConnectionPoolSize` | `50` | Maximum connections for pub/sub channels. |
+
+---
+
+### Cluster mode
+
+Connects to a Redis or Valkey Cluster with automatic topology discovery. Compatible with AWS ElastiCache Serverless and Cluster, Amazon MemoryDB, Azure Redis Cache, Azure Managed Redis, Google Cloud Memorystore for Redis Cluster, and Oracle OCI Cache.
+
+<Note>
+  For multiple Cluster deployments with a data replication relationship, use [Multi-Cluster mode](#multi-cluster-mode) (Redisson PRO).
+</Note>
+
+<CodeGroup>
+
+```java Programmatic
+Config config = new Config();
+config.useClusterServers()
+    .setScanInterval(2000) // cluster state scan interval in milliseconds
+    // use "redis://" for Redis, "valkey://" for Valkey
+    // use "rediss://" for Redis SSL, "valkeys://" for Valkey SSL
+    .addNodeAddress("redis://127.0.0.1:7000", "redis://127.0.0.1:7001")
+    .addNodeAddress("redis://127.0.0.1:7002");
+
+RedissonClient redisson = Redisson.create(config);
+```
+
+```yaml YAML
+---
+clusterServersConfig:
+  idleConnectionTimeout: 10000
+  connectTimeout: 10000
+  timeout: 3000
+  retryAttempts: 4
+  retryDelay: !<org.redisson.config.EqualJitterDelay> {baseDelay: PT1S, maxDelay: PT2S}
+  reconnectionDelay: !<org.redisson.config.EqualJitterDelay> {baseDelay: PT0.1S, maxDelay: PT10S}
+  failedSlaveReconnectionInterval: 3000
+  failedSlaveNodeDetector: !<org.redisson.client.FailedConnectionDetector> {}
+  subscriptionsPerConnection: 5
+  clientName: null
+  loadBalancer: !<org.redisson.connection.balancer.RoundRobinLoadBalancer> {}
+  subscriptionConnectionMinimumIdleSize: 1
+  subscriptionConnectionPoolSize: 50
+  slaveConnectionMinimumIdleSize: 24
+  slaveConnectionPoolSize: 64
+  masterConnectionMinimumIdleSize: 24
+  masterConnectionPoolSize: 64
+  readMode: "SLAVE"
+  subscriptionMode: "SLAVE"
+  nodeAddresses:
+  - "redis://127.0.0.1:7004"
+  - "redis://127.0.0.1:7001"
+  - "redis://127.0.0.1:7000"
+  scanInterval: 1000
+  pingConnectionInterval: 30000
+tcpKeepAlive: false
+tcpNoDelay: true
+password: null
+username: null
+threads: 16
+nettyThreads: 32
+codec: !<org.redisson.codec.Kryo5Codec> {}
+transportMode: "NIO"
+```
+
+</CodeGroup>
+
+Activate with: `ClusterServersConfig clusterConfig = config.useClusterServers();`
+
+Key settings for cluster mode:
+
+| Setting | Default | Description |
+|---------|---------|-------------|
+| `nodeAddresses` | — | One or more cluster node addresses. Redisson discovers the full topology automatically. |
+| `scanInterval` | `1000` | Cluster topology scan interval in milliseconds. |
+| `readMode` | `SLAVE` | Node type for reads: `SLAVE`, `MASTER`, or `MASTER_SLAVE`. |
+| `subscriptionMode` | `MASTER` | Node type for subscriptions: `SLAVE` or `MASTER`. |
+| `checkSlotsCoverage` | `true` | Verify all cluster slots are covered at startup. |
+| `shardedSubscriptionMode` | `AUTO` | Use sharded subscriptions (requires Redis/Valkey 7.0+). |
+
+---
+
+### Sentinel mode
+
+Uses Redis or Valkey Sentinel for automatic master discovery and failover.
+
+<Note>
+  For multiple Sentinel deployments with data replication, use [Multi-Sentinel mode](#multi-sentinel-mode) (Redisson PRO).
+</Note>
+
+<CodeGroup>
+
+```java Programmatic
+Config config = new Config();
+config.useSentinelServers()
+    .setMasterName("mymaster")
+    // use "redis://" for Redis, "valkey://" for Valkey
+    // use "rediss://" for Redis SSL, "valkeys://" for Valkey SSL
+    .addSentinelAddress("redis://127.0.0.1:26389", "redis://127.0.0.1:26379")
+    .addSentinelAddress("redis://127.0.0.1:26319");
+
+RedissonClient redisson = Redisson.create(config);
+```
+
+```yaml YAML
+---
+sentinelServersConfig:
+  idleConnectionTimeout: 10000
+  connectTimeout: 10000
+  timeout: 3000
+  retryAttempts: 4
+  retryDelay: !<org.redisson.config.EqualJitterDelay> {baseDelay: PT1S, maxDelay: PT2S}
+  reconnectionDelay: !<org.redisson.config.EqualJitterDelay> {baseDelay: PT0.1S, maxDelay: PT10S}
+  failedSlaveReconnectionInterval: 3000
+  failedSlaveNodeDetector: !<org.redisson.client.FailedConnectionDetector> {}
+  subscriptionsPerConnection: 5
+  clientName: null
+  loadBalancer: !<org.redisson.connection.balancer.RoundRobinLoadBalancer> {}
+  subscriptionConnectionMinimumIdleSize: 1
+  subscriptionConnectionPoolSize: 50
+  slaveConnectionMinimumIdleSize: 24
+  slaveConnectionPoolSize: 64
+  masterConnectionMinimumIdleSize: 24
+  masterConnectionPoolSize: 64
+  readMode: "SLAVE"
+  subscriptionMode: "SLAVE"
+  sentinelAddresses:
+  - "redis://127.0.0.1:26379"
+  - "redis://127.0.0.1:26389"
+  masterName: "mymaster"
+  database: 0
+password: null
+username: null
+threads: 16
+nettyThreads: 32
+codec: !<org.redisson.codec.Kryo5Codec> {}
+transportMode: "NIO"
+```
+
+</CodeGroup>
+
+Activate with: `SentinelServersConfig sentinelConfig = config.useSentinelServers();`
+
+Key settings for sentinel mode:
+
+| Setting | Default | Description |
+|---------|---------|-------------|
+| `masterName` | — | Master server name as defined in Sentinel configuration. |
+| `sentinelAddresses` | — | One or more Sentinel node addresses. |
+| `readMode` | `SLAVE` | Node type for reads: `SLAVE`, `MASTER`, or `MASTER_SLAVE`. |
+| `database` | `0` | Database index. |
+| `checkSentinelsList` | `true` | Validate sentinels list at startup. |
+| `sentinelsDiscovery` | `true` | Discover additional sentinels automatically. |
+| `dnsMonitoringInterval` | `5000` | DNS change monitoring interval in milliseconds. |
+
+---
+
+### Replicated mode
+
+Polls each node's role to detect failovers, making it suitable for deployments where Sentinel is not available. Compatible with AWS ElastiCache (non-clustered), Azure Redis Cache (non-clustered), and Google Cloud Memorystore High Availability.
+
+<Note>
+  Use [Redisson PRO](https://redisson.pro/feature-comparison.html) if a single hostname resolves to multiple master or slave nodes (e.g., Aiven for Caching).
+</Note>
+
+<CodeGroup>
+
+```java Programmatic
+Config config = new Config();
+config.useReplicatedServers()
+    .setScanInterval(2000) // master node change scan interval in milliseconds
+    // use "redis://" for Redis, "valkey://" for Valkey
+    // use "rediss://" for Redis SSL, "valkeys://" for Valkey SSL
+    .addNodeAddress("redis://127.0.0.1:7000", "redis://127.0.0.1:7001")
+    .addNodeAddress("redis://127.0.0.1:7002");
+
+RedissonClient redisson = Redisson.create(config);
+```
+
+```yaml YAML
+---
+replicatedServersConfig:
+  idleConnectionTimeout: 10000
+  connectTimeout: 10000
+  timeout: 3000
+  retryAttempts: 4
+  retryDelay: !<org.redisson.config.EqualJitterDelay> {baseDelay: PT1S, maxDelay: PT2S}
+  reconnectionDelay: !<org.redisson.config.EqualJitterDelay> {baseDelay: PT0.1S, maxDelay: PT10S}
+  failedSlaveReconnectionInterval: 3000
+  failedSlaveNodeDetector: !<org.redisson.client.FailedConnectionDetector> {}
+  subscriptionsPerConnection: 5
+  clientName: null
+  loadBalancer: !<org.redisson.connection.balancer.RoundRobinLoadBalancer> {}
+  subscriptionConnectionMinimumIdleSize: 1
+  subscriptionConnectionPoolSize: 50
+  slaveConnectionMinimumIdleSize: 24
+  slaveConnectionPoolSize: 64
+  masterConnectionMinimumIdleSize: 24
+  masterConnectionPoolSize: 64
+  readMode: "SLAVE"
+  subscriptionMode: "SLAVE"
+  nodeAddresses:
+  - "redis://redishost1:2812"
+  - "redis://redishost2:2815"
+  - "redis://redishost3:2813"
+  scanInterval: 1000
+  monitorIPChanges: false
+password: null
+username: null
+threads: 16
+nettyThreads: 32
+codec: !<org.redisson.codec.Kryo5Codec> {}
+transportMode: "NIO"
+```
+
+</CodeGroup>
+
+Activate with: `ReplicatedServersConfig replicatedConfig = config.useReplicatedServers();`
+
+---
+
+### Master-Slave mode
+
+Explicitly defines master and slave node addresses for read/write splitting without automatic failover detection.
+
+<CodeGroup>
+
+```java Programmatic
+Config config = new Config();
+config.useMasterSlaveServers()
+    // use "redis://" for Redis, "valkey://" for Valkey
+    // use "rediss://" for Redis SSL, "valkeys://" for Valkey SSL
+    .setMasterAddress("redis://127.0.0.1:6379")
+    .addSlaveAddress("redis://127.0.0.1:6389", "redis://127.0.0.1:6332", "redis://127.0.0.1:6419")
+    .addSlaveAddress("redis://127.0.0.1:6399");
+
+RedissonClient redisson = Redisson.create(config);
+```
+
+```yaml YAML
+---
+masterSlaveServersConfig:
+  idleConnectionTimeout: 10000
+  connectTimeout: 10000
+  timeout: 3000
+  retryAttempts: 4
+  retryDelay: !<org.redisson.config.EqualJitterDelay> {baseDelay: PT1S, maxDelay: PT2S}
+  reconnectionDelay: !<org.redisson.config.EqualJitterDelay> {baseDelay: PT0.1S, maxDelay: PT10S}
+  failedSlaveReconnectionInterval: 3000
+  failedSlaveNodeDetector: !<org.redisson.client.FailedConnectionDetector> {}
+  subscriptionsPerConnection: 5
+  clientName: null
+  loadBalancer: !<org.redisson.connection.balancer.RoundRobinLoadBalancer> {}
+  subscriptionConnectionMinimumIdleSize: 1
+  subscriptionConnectionPoolSize: 50
+  slaveConnectionMinimumIdleSize: 24
+  slaveConnectionPoolSize: 64
+  masterConnectionMinimumIdleSize: 24
+  masterConnectionPoolSize: 64
+  readMode: "SLAVE"
+  subscriptionMode: "SLAVE"
+  slaveAddresses:
+  - "redis://127.0.0.1:6381"
+  - "redis://127.0.0.1:6380"
+  masterAddress: "redis://127.0.0.1:6379"
+  database: 0
+password: null
+username: null
+threads: 16
+nettyThreads: 32
+codec: !<org.redisson.codec.Kryo5Codec> {}
+transportMode: "NIO"
+```
+
+</CodeGroup>
+
+Activate with: `MasterSlaveServersConfig masterSlaveConfig = config.useMasterSlaveServers();`
+
+---
+
+### Proxy mode
+
+<Warning>
+  Proxy mode is available only in [Redisson PRO](https://redisson.pro/feature-comparison.html).
+</Warning>
+
+Supports single or multiple Redis or Valkey databases (including active-active replication) used through a proxy. Each hostname may resolve to multiple IP addresses. Compatible with AWS ElastiCache Serverless, Azure Redis Cache Active-Active, Redis Enterprise Active-Active databases, and IBM Cloud Databases for Redis.
+
+<CodeGroup>
+
+```java Programmatic
+Config config = new Config();
+// use "redis://" for Redis, "valkey://" for Valkey
+// use "rediss://" for Redis SSL, "valkeys://" for Valkey SSL
+config.useProxyServers()
+      .addAddress("redis://myredisserver1:6379", "redis://myredisserver2:6379");
+
+RedissonClient redisson = Redisson.create(config);
+```
+
+```yaml YAML
+---
+proxyServersConfig:
+  idleConnectionTimeout: 10000
+  connectTimeout: 10000
+  timeout: 3000
+  retryAttempts: 4
+  retryDelay: !<org.redisson.config.EqualJitterDelay> {baseDelay: PT1S, maxDelay: PT2S}
+  reconnectionDelay: !<org.redisson.config.EqualJitterDelay> {baseDelay: PT0.1S, maxDelay: PT10S}
+  subscriptionsPerConnection: 5
+  clientName: null
+  addresses: "redis://127.0.0.1:6379"
+  subscriptionConnectionMinimumIdleSize: 1
+  subscriptionConnectionPoolSize: 50
+  connectionMinimumIdleSize: 24
+  connectionPoolSize: 64
+  database: 0
+  dnsMonitoringInterval: 5000
+  loadBalancer: !<org.redisson.connection.balancer.RoundRobinLoadBalancer> {}
+password: null
+username: null
+threads: 16
+nettyThreads: 32
+codec: !<org.redisson.codec.Kryo5Codec> {}
+transportMode: "NIO"
+```
+
+</CodeGroup>
+
+Activate with: `ProxyServersConfig proxyConfig = config.useProxyServers();`
+
+Key settings for proxy mode:
+
+| Setting | Default | Description |
+|---------|---------|-------------|
+| `addresses` | — | Proxy server addresses. A single hostname with DNS monitoring enabled resolves all IPs as proxy nodes. |
+| `proxyMode` | `ALL_ACTIVE` | `ALL_ACTIVE` — all nodes handle reads and writes; `FIRST_ACTIVE` — first address is primary, rest are idle replicas. |
+| `scanMode` | `PING` | Failed node detection: `PING` or `PUBSUB`. |
+| `scanInterval` | `5000` | Proxy node scan interval in milliseconds. `0` disables scanning. |
+| `dnsMonitoringInterval` | `5000` | DNS change monitoring interval in milliseconds. |
+
+---
+
+### Multi-Cluster mode
+
+<Warning>
+  Multi-Cluster mode is available only in [Redisson PRO](https://redisson.pro/feature-comparison.html).
+</Warning>
+
+Supports multiple Redis or Valkey Cluster setups with active-passive data replication. Compatible with AWS ElastiCache Global Datastore.
+
+<CodeGroup>
+
+```java Programmatic
+Config config = new Config();
+config.useMultiClusterServers()
+    .setScanInterval(2000) // cluster state scan interval in milliseconds
+    // use "redis://" for Redis, "valkey://" for Valkey
+    // use "rediss://" for Redis SSL, "valkeys://" for Valkey SSL
+    .addAddress("redis://cluster1:7000", "redis://cluster2:7002", "redis://cluster3:7003");
+
+RedissonClient redisson = Redisson.create(config);
+```
+
+```yaml YAML
+---
+multiClusterServersConfig:
+  idleConnectionTimeout: 10000
+  connectTimeout: 10000
+  timeout: 3000
+  retryAttempts: 4
+  retryDelay: !<org.redisson.config.EqualJitterDelay> {baseDelay: PT1S, maxDelay: PT2S}
+  reconnectionDelay: !<org.redisson.config.EqualJitterDelay> {baseDelay: PT0.1S, maxDelay: PT10S}
+  failedSlaveReconnectionInterval: 3000
+  failedSlaveNodeDetector: !<org.redisson.client.FailedConnectionDetector> {}
+  subscriptionsPerConnection: 5
+  clientName: null
+  loadBalancer: !<org.redisson.connection.balancer.RoundRobinLoadBalancer> {}
+  subscriptionConnectionMinimumIdleSize: 1
+  subscriptionConnectionPoolSize: 50
+  slaveConnectionMinimumIdleSize: 24
+  slaveConnectionPoolSize: 64
+  masterConnectionMinimumIdleSize: 24
+  masterConnectionPoolSize: 64
+  readMode: "SLAVE"
+  datastoreMode: "ACTIVE_PASSIVE"
+  subscriptionMode: "SLAVE"
+  addresses:
+  - "redis://cluster1:7004"
+  - "redis://cluster2:7001"
+  - "redis://cluster3:7000"
+  scanInterval: 5000
+  pingConnectionInterval: 30000
+tcpKeepAlive: false
+tcpNoDelay: true
+password: null
+username: null
+threads: 16
+nettyThreads: 32
+codec: !<org.redisson.codec.Kryo5Codec> {}
+transportMode: "NIO"
+```
+
+</CodeGroup>
+
+Activate with: `ClusterServersConfig clusterConfig = config.useMultiClusterServers();`
+
+Key settings for Multi-Cluster mode:
+
+| Setting | Default | Description |
+|---------|---------|-------------|
+| `addresses` | — | Each entry is a cluster setup defined by any node hostname or endpoint. |
+| `replicationMode` | `NONE` | `NONE` — replication handled by Redis/Valkey; `SYNC` — wait for all deployments; `ASYNC` — fire-and-forget replication. |
+| `datastoreMode` | `ACTIVE_PASSIVE` | `ACTIVE` — primary only; `ACTIVE_PASSIVE` — primary for reads/writes, secondaries for reads; `WRITE_ACTIVE_READ_PASSIVE` — primary for writes, secondaries for reads. |
+| `primaryDiscoveryMode` | `AUTO` | How the primary cluster is selected. `AUTO` picks the cluster with all master nodes available. |
+| `scanInterval` | `5000` | Topology scan and primary/secondary cluster scan interval in milliseconds. |
+
+---
+
+### Multi-Sentinel mode
+
+<Warning>
+  Multi-Sentinel mode is available only in [Redisson PRO](https://redisson.pro/feature-comparison.html).
+</Warning>
+
+Supports multiple Valkey or Redis Sentinel setups with active-passive data replication. The first address in the list is the primary Sentinel deployment; the rest are secondary.
+
+<CodeGroup>
+
+```java Programmatic
+Config config = new Config();
+config.useMultiSentinelServers()
+    .setReplicationMode(ReplicationMode.ASYNC)
+    .setMasterName("mymaster")
+    // use "redis://" for Redis, "valkey://" for Valkey
+    // use "rediss://" for Redis SSL, "valkeys://" for Valkey SSL
+    .addSentinelAddress("redis://sentinel_primary_cluster:26389",
+                        "redis://sentinel_secondary_cluster1:26379",
+                        "redis://sentinel_secondary_cluster2:26379");
+
+RedissonClient redisson = Redisson.create(config);
+```
+
+```yaml YAML
+---
+multiSentinelServersConfig:
+  replicationMode: "ASYNC"
+  idleConnectionTimeout: 10000
+  connectTimeout: 10000
+  timeout: 3000
+  retryAttempts: 4
+  retryDelay: !<org.redisson.config.EqualJitterDelay> {baseDelay: PT1S, maxDelay: PT2S}
+  reconnectionDelay: !<org.redisson.config.EqualJitterDelay> {baseDelay: PT0.1S, maxDelay: PT10S}
+  failedSlaveReconnectionInterval: 3000
+  failedSlaveNodeDetector: !<org.redisson.client.FailedConnectionDetector> {}
+  subscriptionsPerConnection: 5
+  clientName: null
+  loadBalancer: !<org.redisson.connection.balancer.RoundRobinLoadBalancer> {}
+  subscriptionConnectionMinimumIdleSize: 1
+  subscriptionConnectionPoolSize: 50
+  slaveConnectionMinimumIdleSize: 24
+  slaveConnectionPoolSize: 64
+  masterConnectionMinimumIdleSize: 24
+  masterConnectionPoolSize: 64
+  readMode: "SLAVE"
+  subscriptionMode: "SLAVE"
+  sentinelAddresses:
+  - "redis://127.0.0.1:26379"
+  - "redis://127.0.0.1:26389"
+  masterName: "mymaster"
+  database: 0
+password: null
+username: null
+threads: 16
+nettyThreads: 32
+codec: !<org.redisson.codec.Kryo5Codec> {}
+transportMode: "NIO"
+```
+
+</CodeGroup>
+
+Activate with: `MultiSentinelServersConfig sentinelConfig = config.useMultiSentinelServers();`
+
+---
+
+## Common settings
+
+The following settings apply to all connection modes and are defined on the `Config` object:
+
+### Thread and connection settings
+
+| Setting | Default | Description |
+|---------|---------|-------------|
+| `threads` | `16` | Threads for `RTopic` listener logic, `RRemoteService` invocation handlers, and `RExecutorService` tasks. |
+| `nettyThreads` | `32` | Netty threads shared across all internal Redis/Valkey clients, used for response decoding and command sending. `0` = `cores * 2`. |
+| `transportMode` | `NIO` | Network transport: `NIO` (default), `EPOLL` (requires `netty-transport-native-epoll`), or `KQUEUE` (requires `netty-transport-native-kqueue`). |
+| `eventLoopGroup` | — | Share an external `EventLoopGroup` across multiple Redisson instances in the same JVM. Accepts `EpollEventLoopGroup`, `KQueueEventLoopGroup`, or `NioEventLoopGroup`. |
+| `executor` | `null` | External `ExecutorService` for `RTopic`, `RRemoteService`, and `RExecutorService` task processing. |
+| `nettyExecutor` | `null` | External `ExecutorService` for Netty response decoding and command sending. |
+
+### Codec
+
+| Setting | Default | Description |
+|---------|---------|-------------|
+| `codec` | `org.redisson.codec.Kryo5Codec` | Serialization codec for all read/write operations. Available codecs include `JsonJacksonCodec`, `AvroJacksonCodec`, `SmileJacksonCodec`, `CborJacksonCodec`, `MsgPackJacksonCodec`, `LZ4Codec`, `SnappyCodecV2`, `SerializationCodec`, and more. |
+
+Example of switching codecs:
+
+```java
+Config config = new Config();
+config.setCodec(new JsonJacksonCodec());
+config.useSingleServer().setAddress("redis://127.0.0.1:6379");
+```
+
+### Protocol
+
+| Setting | Default | Description |
+|---------|---------|-------------|
+| `protocol` | `RESP2` | Redis protocol version: `RESP2` or `RESP3`. |
+| `useScriptCache` | `true` | Cache Lua scripts on the server side for improved performance and reduced network traffic. |
+
+### Lock watchdog
+
+| Setting | Default | Description |
+|---------|---------|-------------|
+| `lockWatchdogTimeout` | `30000` | `RLock` watchdog timeout in milliseconds. Applied when a lock is acquired without an explicit `leaseTimeout`. The watchdog renews the lock before expiry to prevent stale locks. |
+| `lockWatchdogBatchSize` | `100` | Number of locks renewed per single watchdog execution. |
+| `checkLockSyncedSlaves` | `true` | Verify that synchronized slave count matches actual slave count after lock acquisition. |
+| `slavesSyncTimeout` | `1000` | Slave synchronization timeout in milliseconds for `RLock`, `RSemaphore`, and `RPermitExpirableSemaphore`. |
+
+### Retry and reconnection
+
+| Setting | Default | Description |
+|---------|---------|-------------|
+| `lazyInitialization` | `false` | When `true`, connects to Redis/Valkey only on the first call rather than at instance creation. |
+| `keepPubSubOrder` | `true` | Process pub/sub messages in arrival order per channel. |
+| `useThreadClassLoader` | `true` | Supply the current thread's `ContextClassLoader` to the codec. Helps prevent `ClassNotFoundException` in embedded container deployments. |
+
+### Authentication
+
+| Setting | Default | Description |
+|---------|---------|-------------|
+| `password` | `null` | Password for Redis or Valkey server authentication. |
+| `username` | `null` | Username for Redis or Valkey server authentication (requires Redis 6.0+). |
+| `credentialsResolver` | empty | Dynamic credentials provider invoked per connection. Supports `org.redisson.config.EntraIdCredentialsResolver` for Azure Entra ID. |
+
+### Cleanup settings (for expiring entries)
+
+| Setting | Default | Description |
+|---------|---------|-------------|
+| `minCleanUpDelay` | `5` | Minimum cleanup delay in seconds for expired entries in `RSetCache`, `RMapCache`, `JCache`, and similar objects. |
+| `maxCleanUpDelay` | `1800` | Maximum cleanup delay in seconds for expired entries. |
+| `cleanUpKeysAmount` | `100` | Number of expired keys deleted per single cleanup operation. |
+
+---
+
+## SSL configuration
+
+SSL is enabled by using the `rediss://` (Redis) or `valkeys://` (Valkey) URI scheme. The following settings control SSL behavior and apply globally across all modes:
+
+| Setting | Default | Description |
+|---------|---------|-------------|
+| `sslVerificationMode` | `STRICT` | `STRICT` — full certificate chain and hostname validation; `CA_ONLY` — chain only; `NONE` — no verification (not recommended for production). |
+| `sslProvider` | `JDK` | `JDK` (default) or `OPENSSL`. OpenSSL requires [netty-tcnative-boringssl-static](https://repo1.maven.org/maven2/io/netty/netty-tcnative-boringssl-static/) on the classpath and offers better performance. |
+| `sslTruststore` | `null` | Path to the SSL truststore (JKS, PKCS#12, or PEM). Contains CA certificates or self-signed certificates used to verify the server. Reloaded on each new connection. |
+| `sslTruststorePassword` | `null` | Password for the SSL truststore. |
+| `sslKeystoreType` | `null` | SSL keystore type. |
+| `sslKeystore` | `null` | Path to the SSL keystore for client certificate authentication. |
+| `sslKeystorePassword` | `null` | Password for the SSL keystore. |
+| `sslProtocols` | `null` | Allowed TLS protocol versions, e.g., `TLSv1.3`, `TLSv1.2`. |
+| `sslCiphers` | `null` | Allowed SSL cipher suites. |
+
+Example SSL configuration:
+
+```java
+Config config = new Config();
+config.useSingleServer()
+      .setAddress("rediss://myredisserver:6380");
+
+config.setSslVerificationMode(SslVerificationMode.STRICT);
+config.setSslProvider(SslProvider.JDK);
+config.setSslTruststore(new URL("file:/path/to/truststore.jks"));
+config.setSslTruststorePassword("truststore-password");
+```
+
+---
+
+## License key configuration
+
+License keys are required only for Redisson PRO. The Community Edition does not require a key.
+
+You can configure the license key using any of the following methods. When multiple methods are used, Redisson applies them in this order (highest to lowest priority):
+
+1. Programmatic configuration or YAML file
+2. JVM system property
+3. Redis or Valkey storage
+
+<AccordionGroup>
+
+  <Accordion title="Programmatic configuration">
+    Set the key directly in your Java code:
+    ```java
+    Config config = new Config();
+    config.setRegistrationKey("YOUR_LICENSE_KEY");
+    ```
+  </Accordion>
+
+  <Accordion title="YAML configuration file">
+    Add `registrationKey` to your Redisson YAML configuration file:
+    ```yaml
+    registrationKey: "YOUR_LICENSE_KEY"
+    ```
+  </Accordion>
+
+  <Accordion title="JVM system property">
+    Pass the key as a JVM argument at startup. Suitable for containerized environments:
+    ```bash
+    java -Dredisson.pro.key=YOUR_LICENSE_KEY -jar myapp.jar
+    ```
+    <Note>Requires an application restart for license renewal.</Note>
+  </Accordion>
+
+  <Accordion title="Redis or Valkey storage">
+    Store the key in Redis or Valkey as a string. This allows dynamic updates without restarting the application:
+    ```bash
+    redis-cli SET redisson.pro.key "YOUR_LICENSE_KEY"
+    ```
+    ```bash
+    valkey-cli SET redisson.pro.key "YOUR_LICENSE_KEY"
+    ```
+    Useful for centralized license management across multiple application instances.
+  </Accordion>
+
+</AccordionGroup>

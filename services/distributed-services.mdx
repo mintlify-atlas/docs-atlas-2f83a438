@@ -1,0 +1,595 @@
+---
+title: "Distributed services"
+description: "Higher-level distributed computing services including RPC, live objects, task execution, scheduling, MapReduce, and full-text search."
+---
+
+Redisson provides a set of distributed services that go beyond simple data structures. These services allow you to execute remote procedure calls, map Java objects directly to Redis, run distributed tasks and scheduled jobs, process data with MapReduce, and perform full-text search — all backed by Redis or Valkey.
+
+---
+
+## Remote service (RRemoteService)
+
+`RRemoteService` implements distributed RPC (Remote Procedure Call) over Redis or Valkey. A server-side instance registers an implementation of a Java interface; client-side instances obtain a proxy and call methods on it exactly as they would with a local object.
+
+### Architecture
+
+- **Server instance** — registers the implementation and handles incoming calls
+- **Client instance** — obtains a proxy and invokes methods remotely
+- **Parallelism** — `T = R × N` total parallel executors, where `R` is the number of server instances and `N` is the executor count per registration
+
+Calls exceeding the available executor capacity are queued automatically.
+
+### Basic usage
+
+**Server side:**
+
+```java
+RRemoteService remoteService = redisson.getRemoteService();
+SomeServiceImpl someServiceImpl = new SomeServiceImpl();
+
+// handle one invocation at a time
+remoteService.register(SomeServiceInterface.class, someServiceImpl);
+
+// handle up to 12 concurrent invocations
+remoteService.register(SomeServiceInterface.class, someServiceImpl, 12);
+```
+
+**Client side:**
+
+```java
+RRemoteService remoteService = redisson.getRemoteService();
+SomeServiceInterface service = remoteService.get(SomeServiceInterface.class);
+
+String result = service.doSomeStuff(1L, "secondParam", new AnyParam());
+```
+
+### Invocation options
+
+Control timeout and acknowledgment behavior via `RemoteInvocationOptions`:
+
+```java
+// 1-second ack timeout and 30-second execution timeout (default)
+RemoteInvocationOptions options = RemoteInvocationOptions.defaults();
+
+// skip ack, 30-second execution timeout
+RemoteInvocationOptions options = RemoteInvocationOptions.defaults().noAck();
+
+// 1-second ack timeout, discard result
+RemoteInvocationOptions options = RemoteInvocationOptions.defaults().noResult();
+
+// 1-minute ack timeout, discard result
+RemoteInvocationOptions options = RemoteInvocationOptions.defaults()
+    .expectAckWithin(1, TimeUnit.MINUTES).noResult();
+
+// fire-and-forget: no ack, no result
+RemoteInvocationOptions options = RemoteInvocationOptions.defaults().noAck().noResult();
+
+RRemoteService remoteService = redisson.getRemoteService();
+YourService service = remoteService.get(YourService.class, options);
+```
+
+### Async, Reactive, and RxJava3 interfaces
+
+Annotate a separate interface to get a non-blocking version of the remote service:
+
+```java
+// synchronous interface
+public interface RemoteInterface {
+    Long someMethod1(Long param1, String param2);
+    void someMethod2(MyObject param);
+    MyObject someMethod3();
+}
+
+// async version — annotate with @RRemoteAsync
+@RRemoteAsync(RemoteInterface.class)
+public interface RemoteInterfaceAsync {
+    RFuture<Long> someMethod1(Long param1, String param2);
+    RFuture<Void> someMethod2(MyObject param);
+}
+
+// reactive version — annotate with @RRemoteReactive
+@RRemoteReactive(RemoteInterface.class)
+public interface RemoteInterfaceReactive {
+    Mono<Long> someMethod1(Long param1, String param2);
+    Mono<Void> someMethod2(MyObject param);
+}
+```
+
+**Async usage:**
+
+```java
+RRemoteService remoteService = redisson.getRemoteService();
+RemoteInterfaceAsync asyncService = remoteService.get(RemoteInterfaceAsync.class);
+
+RFuture<Long> future = asyncService.someMethod1(1L, "myparam");
+// cancel the in-flight call
+future.cancel(true);
+```
+
+**Reactive usage:**
+
+```java
+RedissonReactiveClient redisson = Redisson.create(config).reactive();
+RRemoteService remoteService = redisson.getRemoteService();
+RemoteInterfaceReactive reactiveService = remoteService.get(RemoteInterfaceReactive.class);
+
+Mono<Long> mono = reactiveService.someMethod1(1L, "myparam");
+Disposable disp = mono.subscribe();
+// cancel
+disp.dispose();
+```
+
+<Note>
+Only methods you actually need to call asynchronously must be listed in the async/reactive interface — you do not need to redeclare all methods.
+</Note>
+
+---
+
+## Live Object service (RLiveObjectService)
+
+Live Objects map Java POJO fields directly to Redis or Valkey hashes via a runtime-generated proxy. Reading or writing a field transparently executes `HGET`/`HSET` on the backing hash. This allows sharing object state across JVMs without explicit serialization.
+
+<Note>
+Getters and setters **must be hand-written** — byte-code generation tools like Lombok are not supported. Field access inside custom methods must use getters, not direct field references.
+</Note>
+
+### Annotations
+
+| Annotation | Applied to | Purpose |
+|---|---|---|
+| `@REntity` | Class | Marks the class as a Live Object; required |
+| `@RId` | Field | Defines the primary key field; exactly one per class |
+| `@RIndex` | Field | Includes the field in the search index |
+| `@RObjectField` | Field | Overrides codec or naming scheme for this field |
+| `@RCascade` | Field | Defines cascade behavior for nested Live Objects |
+| `@RCache` | Class | Enables local (near) cache for this entity (PRO) |
+
+Fields marked `transient` are not stored in Redis.
+
+### Defining a Live Object
+
+```java
+@REntity
+public class MyObject {
+
+    @RId
+    private String id;
+
+    @RIndex
+    private String value;
+
+    private transient SimpleObject localOnly; // not stored in Redis
+
+    private MyObject parent; // stored as a reference to another Live Object
+
+    public MyObject(String id) {
+        this.id = id;
+    }
+
+    public MyObject() {}
+
+    // hand-written getters and setters
+    public String getId() { return id; }
+    public void setId(String id) { this.id = id; }
+    public String getValue() { return value; }
+    public void setValue(String value) { this.value = value; }
+}
+```
+
+### Persisting and retrieving objects
+
+```java
+RLiveObjectService service = redisson.getLiveObjectService();
+
+// persist a new object (throws if already exists)
+MyObject myObject = new MyObject();
+myObject.setId("1");
+myObject = service.persist(myObject);
+
+// attach to Redis, discarding any local field values
+MyObject myObject = service.attach(new MyObject("1"));
+
+// merge local state into an existing Redis object
+MyObject myObject = new MyObject();
+myObject.setId("1");
+myObject = service.merge(myObject);
+myObject.setValue("somevalue");
+
+// retrieve by primary key
+MyObject myObject = service.get(MyObject.class, "1");
+
+// search by indexed field
+Collection<MyObject> results = service.find(MyObject.class,
+    Conditions.in("value", "somevalue", "somevalue2"));
+
+Collection<MyObject> results = service.find(MyObject.class,
+    Conditions.and(
+        Conditions.in("value", "somevalue", "somevalue2"),
+        Conditions.eq("secondfield", "test")));
+```
+
+### Search conditions
+
+`Conditions.and()`, `Conditions.or()`, `Conditions.eq()`, `Conditions.in()`, `Conditions.gt()`, `Conditions.ge()`, `Conditions.lt()`, `Conditions.le()`
+
+### Type mapping
+
+Redisson automatically converts standard Java collection types to their distributed Redisson counterparts:
+
+| Java type | Redisson type |
+|---|---|
+| `SortedSet` | `RedissonSortedSet` |
+| `Set` | `RedissonSet` |
+| `Map` / `ConcurrentMap` | `RedissonMap` |
+| `List` | `RedissonList` |
+| `Queue` / `BlockingQueue` | `RedissonQueue` / `RedissonBlockingQueue` |
+| `Deque` / `BlockingDeque` | `RedissonDeque` / `RedissonBlockingDeque` |
+
+### Pre-registering classes
+
+For latency-sensitive applications, pre-register Live Object classes at startup to avoid the proxy generation overhead on first use:
+
+```java
+RLiveObjectService service = redisson.getLiveObjectService();
+service.registerClass(MyClass.class);
+// ...
+service.unregisterClass(MyClass.class);
+Boolean registered = service.isClassRegistered(MyClass.class);
+```
+
+---
+
+## Executor service (RExecutorService)
+
+`RExecutorService` implements `java.util.concurrent.ExecutorService` and runs `Callable`, `Runnable`, and lambda tasks distributed across Redisson worker nodes. Tasks and results are serialized and queued in Redis. The task ID (128-bit UUID) is globally unique and can be injected into the task itself.
+
+### Registering workers
+
+```java
+WorkerOptions options = WorkerOptions.defaults()
+    .workers(2)
+    .taskTimeout(60, TimeUnit.SECONDS)
+    .addListener(new TaskSuccessListener() {
+        public void onSucceeded(String taskId, T result) { /* ... */ }
+    })
+    .addListener(new TaskFailureListener() {
+        public void onFailed(String taskId, Throwable exception) { /* ... */ }
+    })
+    .addListener(new TaskStartedListener() {
+        public void onStarted(String taskId) { /* ... */ }
+    })
+    .addListener(new TaskFinishedListener() {
+        public void onFinished(String taskId) { /* ... */ }
+    });
+
+RExecutorService executor = redisson.getExecutorService("myExecutor");
+executor.registerWorkers(options);
+```
+
+### Defining tasks
+
+Tasks must implement `Callable` or `Runnable` and be serializable. Use `@RInject` to receive the `RedissonClient` or task ID:
+
+```java
+public class CallableTask implements Callable<Long> {
+
+    @RInject
+    private RedissonClient redissonClient;
+
+    @RInject
+    private String taskId;
+
+    @Override
+    public Long call() throws Exception {
+        RMap<String, Integer> map = redissonClient.getMap("myMap");
+        long result = 0;
+        for (Integer value : map.values()) {
+            if (Thread.currentThread().isInterrupted()) {
+                return null; // support cancellation
+            }
+            result += value;
+        }
+        return result;
+    }
+}
+
+public class RunnableTask implements Runnable {
+
+    @RInject
+    private RedissonClient redissonClient;
+
+    private long param;
+
+    public RunnableTask() {}
+    public RunnableTask(long param) { this.param = param; }
+
+    @Override
+    public void run() {
+        RAtomicLong atomic = redissonClient.getAtomicLong("myAtomic");
+        atomic.addAndGet(param);
+    }
+}
+```
+
+### Submitting tasks
+
+```java
+ExecutorOptions options = ExecutorOptions.defaults()
+    .taskRetryInterval(10, TimeUnit.MINUTES);
+
+RExecutorService executorService = redisson.getExecutorService("myExecutor", options);
+
+// submit a Runnable
+executorService.submit(new RunnableTask(123));
+
+// submit a Callable and wait for result
+Future<Long> future = executorService.submit(new CallableTask());
+Long result = future.get();
+
+// lambda task
+Future<Long> future = executorService.submit((Callable<Long> & Serializable) () -> {
+    System.out.println("task executed!");
+    return 42L;
+});
+
+// async submission
+RExecutorFuture<Long> asyncFuture = executorService.submitAsync(new CallableTask());
+
+// cancel by future or task ID
+asyncFuture.cancel(true);
+executorService.cancelTask(asyncFuture.getTaskId());
+```
+
+### Spring bean injection
+
+Tasks can use Spring's `@Autowired`, `@Value`, and JSR-330 `@Inject` annotations alongside `@RInject` when `WorkerOptions.beanFactory(beanFactory)` is configured:
+
+```java
+public class CallableTask implements Callable<Integer> {
+
+    @Autowired
+    private MySpringService service;
+
+    @Value("myProperty")
+    private String prop;
+
+    @RInject
+    private RedissonClient redissonClient;
+
+    @Override
+    public Integer call() throws Exception {
+        RMap<String, Integer> map = redissonClient.getMap(prop);
+        Integer result = service.someMethod();
+        map.put("test", result);
+        return result;
+    }
+}
+```
+
+---
+
+## Scheduler service (RScheduledExecutorService)
+
+`RScheduledExecutorService` extends `RExecutorService` and implements `java.util.concurrent.ScheduledExecutorService`. It schedules tasks for one-time or recurring execution, including full cron expression support compatible with **Quartz cron format**.
+
+### Scheduling tasks
+
+```java
+RScheduledExecutorService executorService = redisson.getExecutorService("myExecutor");
+
+// one-time delay
+ScheduledFuture<Long> future = executorService.schedule(new CallableTask(), 10, TimeUnit.MINUTES);
+Long result = future.get();
+
+// fixed-rate recurrence
+ScheduledFuture<?> fixed = executorService.scheduleAtFixedRate(
+    new RunnableTask(123), 10, 25, TimeUnit.HOURS);
+
+// fixed-delay recurrence
+ScheduledFuture<?> delayed = executorService.scheduleWithFixedDelay(
+    new RunnableTask(123), 5, 10, TimeUnit.HOURS);
+
+// lambda task
+ScheduledFuture<Long> lambdaFuture = executorService.schedule(
+    (Callable<Long> & Serializable) () -> {
+        System.out.println("scheduled task executed!");
+        return 42L;
+    }, 10, TimeUnit.MINUTES);
+```
+
+### Cron scheduling
+
+```java
+// every 5 minutes starting at second 10
+executorService.schedule(new RunnableTask(), CronSchedule.of("10 0/5 * * * ?"));
+
+// daily at 10:05
+executorService.schedule(new RunnableTask(), CronSchedule.dailyAtHourAndMinute(10, 5));
+
+// weekly on Monday and Friday at 04:12
+executorService.schedule(new RunnableTask(),
+    CronSchedule.weeklyOnDayAndHourAndMinute(12, 4, Calendar.MONDAY, Calendar.FRIDAY));
+```
+
+### Cancellation
+
+```java
+RScheduledFuture<Long> future = executorService.schedule(
+    new RunnableTask(), CronSchedule.dailyAtHourAndMinute(10, 5));
+
+future.cancel(true);
+executorService.cancelTask(future.getTaskId());
+```
+
+<Tip>
+Check `Thread.currentThread().isInterrupted()` inside your task implementation to handle cancellation gracefully when the task is already executing.
+</Tip>
+
+---
+
+## MapReduce service
+
+Redisson provides a distributed MapReduce programming model for processing large amounts of data stored in Redis collections. It is modeled after Google's MapReduce and supports a wide variety of Redisson collection types.
+
+**Supported objects:** `RMap`, `RMapCache`, `RLocalCachedMap`, `RClusteredMap`, `RSet`, `RSetCache`, `RList`, `RSortedSet`, `RScoredSortedSet`, `RQueue`, `RBlockingQueue`, `RDeque`, `RBlockingDeque`, `RPriorityQueue`, `RPriorityDeque`
+
+### Interfaces
+
+| Interface | Applied to | Purpose |
+|---|---|---|
+| `RMapper<KIn,VIn,KOut,VOut>` | Map objects | Transforms each map entry to intermediate key/value pairs |
+| `RCollectionMapper<VIn,KOut,VOut>` | Collection objects | Transforms each element to intermediate key/value pairs |
+| `RReducer<K,V>` | All | Aggregates intermediate values per key |
+| `RCollator<K,V,R>` | All | Converts the reduced result map to a single output |
+
+### Word count example (Map)
+
+```java
+// 1. Mapper — splits each value into words
+public class WordMapper implements RMapper<String, String, String, Integer> {
+    @Override
+    public void map(String key, String value, RCollector<String, Integer> collector) {
+        String[] words = value.split("[^a-zA-Z]");
+        for (String word : words) {
+            collector.emit(word, 1);
+        }
+    }
+}
+
+// 2. Reducer — sums counts per word
+public class WordReducer implements RReducer<String, Integer> {
+    @Override
+    public Integer reduce(String reducedKey, Iterator<Integer> iter) {
+        int sum = 0;
+        while (iter.hasNext()) { sum += iter.next(); }
+        return sum;
+    }
+}
+
+// 3. Collator — total word count
+public class WordCollator implements RCollator<String, Integer, Integer> {
+    @Override
+    public Integer collate(Map<String, Integer> resultMap) {
+        return resultMap.values().stream().mapToInt(i -> i).sum();
+    }
+}
+
+// 4. Execute
+RMap<String, String> map = redisson.getMap("wordsMap");
+map.put("line1", "Alice was beginning to get very tired");
+map.put("line2", "of sitting by her sister on the bank");
+
+RMapReduce<String, String, String, Integer> mapReduce = map.<String, Integer>mapReduce()
+    .mapper(new WordMapper())
+    .reducer(new WordReducer())
+    .timeout(60, TimeUnit.MINUTES);
+
+Map<String, Integer> wordCounts = mapReduce.execute();
+Integer totalWords = mapReduce.execute(new WordCollator());
+```
+
+### Word count example (Collection)
+
+```java
+RList<String> list = redisson.getList("myList");
+list.add("Alice was beginning to get very tired");
+list.add("of sitting by her sister on the bank");
+
+// RCollectionMapper instead of RMapper
+public class WordMapper implements RCollectionMapper<String, String, Integer> {
+    @Override
+    public void map(String value, RCollector<String, Integer> collector) {
+        String[] words = value.split("[^a-zA-Z]");
+        for (String word : words) {
+            collector.emit(word, 1);
+        }
+    }
+}
+
+RCollectionMapReduce<String, String, Integer> mapReduce = list.<String, Integer>mapReduce()
+    .mapper(new WordMapper())
+    .reducer(new WordReducer());
+
+Map<String, Integer> wordCounts = mapReduce.execute();
+```
+
+<Note>
+All map and reduce tasks execute across registered **Redisson worker nodes**. Map tasks for clustered collection types run in parallel across shards; reduce tasks always run in parallel.
+</Note>
+
+---
+
+## RediSearch (RSearch)
+
+`RSearch` integrates with Redis Stack's RediSearch module to provide full-text search, filtering, and aggregation over `RMap`, `RJSONStore`, and `RJSONBucket` data.
+
+### Indexing and querying (Hash / Map)
+
+```java
+RMap<String, SimpleObject> m = redisson.getMap("doc:1",
+    new CompositeCodec(StringCodec.INSTANCE, redisson.getConfig().getCodec()));
+m.put("v1", new SimpleObject("name1"));
+m.put("v2", new SimpleObject("name2"));
+
+RSearch s = redisson.getSearch();
+
+// create index for documents with prefix "doc:"
+s.createIndex("idx", IndexOptions.defaults()
+        .on(IndexType.HASH)
+        .prefix(Arrays.asList("doc:")),
+    FieldIndex.text("v1"),
+    FieldIndex.text("v2"));
+
+// full-text search — return specific attributes
+SearchResult r = s.search("idx", "*", QueryOptions.defaults()
+    .returnAttributes(new ReturnAttribute("v1"), new ReturnAttribute("v2")));
+
+long total = r.getTotal();
+List<Document> docs = r.getDocuments();
+for (Document doc : docs) {
+    String id = doc.getId();
+    Map<String, Object> attrs = doc.getAttributes();
+}
+
+// geo filter
+SearchResult geo = s.search("idx", "*", QueryOptions.defaults()
+    .filters(QueryFilter.geo("field").from(1, 1).radius(10, GeoUnit.FEET)));
+```
+
+### Indexing and querying (JSON)
+
+```java
+RJsonBucket<TestClass> b = redisson.getJsonBucket("doc:1", new JacksonCodec<>(TestClass.class));
+b.set(new TestClass(Arrays.asList(1, 2, 3), "hello"));
+
+RSearch s = redisson.getSearch(StringCodec.INSTANCE);
+s.createIndex("idx", IndexOptions.defaults()
+        .on(IndexType.JSON)
+        .prefix(Arrays.asList("doc:")),
+    FieldIndex.numeric("$..arr").as("arr"),
+    FieldIndex.text("$..value").as("val"));
+
+SearchResult r = s.search("idx", "*", QueryOptions.defaults()
+    .returnAttributes(new ReturnAttribute("arr"), new ReturnAttribute("val")));
+```
+
+### Aggregation
+
+```java
+AggregationResult r = s.aggregate("idx", "*", AggregationOptions.defaults()
+    .load("v1", "v2"));
+
+long total = r.getTotal();
+List<Map<String, Object>> attrs = r.getAttributes();
+```
+
+### Spellcheck
+
+```java
+s.addDict("name", "hockey", "stik");
+
+Map<String, Map<String, Double>> res = s.spellcheck("idx", "Hocke sti",
+    SpellcheckOptions.defaults().includedTerms("name"));
+```
+
+`RSearch` also has `RSearchAsync`, `RSearchReactive`, and `RSearchRx` async variants.

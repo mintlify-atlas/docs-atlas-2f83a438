@@ -1,0 +1,186 @@
+---
+title: Client-side caching
+description: Redisson supports two client-side caching strategies — native RESP3 tracking and advanced local cache implementations — to eliminate round-trips and serve reads up to 45x faster.
+---
+
+Client-side caching keeps a copy of Redis/Valkey data in the JVM process. Reads that hit the local cache never travel over the network, which can reduce latency dramatically. Redisson provides two distinct approaches with different invalidation guarantees.
+
+## Native implementation
+
+The native implementation uses the Redis/Valkey `CLIENT TRACKING` command over the RESP3 protocol. When a key changes on the server, the server pushes an invalidation message to every client that has read that key, and Redisson discards the locally cached value.
+
+<Warning>
+  Native client-side caching invalidates the **entire object** when any entry
+  changes. For `Map` or `Hash` structures this is inefficient because a
+  single-field update evicts all cached data for the whole map. Use the
+  [advanced local cache](#advanced-implementation) for maps and JSON stores
+  instead.
+</Warning>
+
+<Note>
+  Requires the `protocol` setting to be `RESP3` in your Redisson configuration.
+</Note>
+
+Supported object types: `RBucket`, `RStream`, `RSet`, `RMap`, `RScoredSortedSet`, `RList`, `RQueue`, `RDeque`, `RBlockingQueue`, `RBlockingDeque`.
+
+`RClientSideCaching` is stateful — each instance maintains its own local cache. Multiple instances of the same object type backed by the same `RClientSideCaching` share a single tracking registration.
+
+```java
+// Create a client-side caching context with default options
+RClientSideCaching csc = redisson.getClientSideCaching(ClientSideCachingOptions.defaults());
+
+// Obtain a bucket through the caching context
+RBucket<String> bucket = csc.getBucket("product:1234");
+
+// First call fetches from the server and caches the result locally
+String value = bucket.get();
+
+// Subsequent reads are served from the local cache until invalidated
+String cachedValue = bucket.get();
+
+// Release the caching context and unregister tracking when done
+csc.destroy();
+```
+
+Call `destroy()` when the `RClientSideCaching` instance is no longer needed. This releases the tracking subscription and associated memory.
+
+## Advanced implementation
+
+The advanced implementation (also called *local cache* or *near cache*) solves the per-entry invalidation problem for map-like structures. Instead of relying on server-sent invalidation messages that only carry the key name, Redisson pub/sub channels carry the specific entry that changed, allowing the local cache to evict exactly the affected entry without clearing everything.
+
+The local cache is available for:
+
+- `RLocalCachedMap` — map with local cache
+- `RLocalCachedMapCache` — map with local cache and server-side TTL eviction
+- JSON Store with local cache
+- JCache, Spring Cache, Hibernate Cache, MyBatis Cache, Quarkus Cache, Micronaut Cache
+
+### RLocalCachedMap
+
+`RLocalCachedMap` is a drop-in replacement for `RMap` that adds a configurable in-process cache in front of Redis/Valkey reads.
+
+```java
+LocalCachedMapOptions<String, Product> options = LocalCachedMapOptions.<String, Product>defaults()
+        .cacheSize(1000)                                    // max entries in the local cache (0 = unlimited)
+        .timeToLive(Duration.ofMinutes(10))                 // local entry TTL (0 = no TTL)
+        .maxIdle(Duration.ofMinutes(2))                     // local entry max-idle timeout (0 = disabled)
+        .evictionPolicy(LocalCachedMapOptions.EvictionPolicy.LRU)
+        .cacheProvider(LocalCachedMapOptions.CacheProvider.REDISSON)
+        .invalidationPolicy(LocalCachedMapOptions.InvalidationPolicy.ON_CHANGE);
+
+RLocalCachedMap<String, Product> productCache =
+        redisson.getLocalCachedMap("products", options);
+
+// Write through — updates both the local cache and Redis/Valkey atomically
+productCache.put("sku-42", new Product("Widget", 9.99));
+
+// Read — served from the local cache if present, otherwise fetched from Redis/Valkey
+Product product = productCache.get("sku-42");
+
+// Removes the entry from both the local cache and Redis/Valkey
+productCache.remove("sku-42");
+
+// Explicitly clear only the local cache (does not affect Redis/Valkey data)
+productCache.clearLocalCache();
+```
+
+### LocalCachedMapOptions reference
+
+| Option | Type | Default | Description |
+|--------|------|---------|-------------|
+| `cacheSize` | `int` | `0` | Maximum number of entries kept locally. `0` means unlimited. |
+| `timeToLive` | `Duration` | `0` | How long a local entry lives regardless of access. `0` disables TTL. |
+| `maxIdle` | `Duration` | `0` | Evicts a local entry after this period of inactivity. `0` disables idle eviction. |
+| `evictionPolicy` | `EvictionPolicy` | `NONE` | Algorithm used to evict entries when `cacheSize` is reached. |
+| `cacheProvider` | `CacheProvider` | `REDISSON` | Backing implementation for the local cache. |
+| `invalidationPolicy` | `InvalidationPolicy` | `ON_CHANGE` | Controls how local entries are invalidated when the server-side value changes. |
+
+#### Eviction policies
+
+| Value | Description |
+|-------|-------------|
+| `LRU` | Evicts the least recently accessed entry. |
+| `LFU` | Evicts the least frequently accessed entry. |
+| `SOFT` | Uses Java soft references; the JVM may evict entries under memory pressure. |
+| `WEAK` | Uses Java weak references; entries are evicted at the next GC. |
+| `NONE` | No automatic eviction (relies on `cacheSize` being unlimited or on explicit `clearLocalCache()`). |
+
+#### Cache providers
+
+| Value | Description |
+|-------|-------------|
+| `REDISSON` | Built-in Redisson cache. No additional dependencies. |
+| `CAFFEINE` | Uses [Caffeine](https://github.com/ben-manes/caffeine) for higher-throughput local reads. Requires the `com.github.ben-manes.caffeine:caffeine` dependency. |
+
+#### Invalidation policies
+
+| Value | Description |
+|-------|-------------|
+| `ON_CHANGE` | Evicts the specific changed entry from the local cache as soon as the pub/sub invalidation message arrives. |
+| `ON_CHANGE_WITH_CLEAR_ON_RECONNECT` | Same as `ON_CHANGE`, but clears the entire local cache on reconnection to avoid serving stale data after a connection gap. |
+| `NONE` | Disables invalidation. Local entries are only evicted by TTL, idle timeout, or eviction policy. Use only when stale reads are acceptable. |
+
+### How invalidation works
+
+Each `RLocalCachedMap` instance subscribes to a dedicated pub/sub channel named after the map. When any instance writes to the map, it publishes an invalidation message containing the affected key. All other instances receive the message and evict that key from their local caches.
+
+```
+ Instance A                        Redis/Valkey
+┌──────────────┐    HSET products  ┌──────────────┐
+│ local cache  │ ───────────────►  │ products map │
+│              │                   │              │
+│ pub/sub msg  │ ◄───────────────  │ pub/sub ch.  │
+└──────────────┘  invalidate key   └──────────────┘
+                                          │
+ Instance B                               │ invalidation
+┌──────────────┐   ◄──────────────────────┘
+│ local cache  │  evict key
+└──────────────┘
+```
+
+<Tip>
+  When multiple application instances share the same map name, they automatically
+  keep each other's local caches consistent through the invalidation pub/sub
+  channel. No additional configuration is required.
+</Tip>
+
+### RLocalCachedMapCache
+
+`RLocalCachedMapCache` extends the local cache with server-side TTL-based eviction in addition to the local eviction options above. Use it when entries must expire from Redis/Valkey itself (not just locally) after a given time.
+
+```java
+LocalCachedMapOptions<String, Session> options = LocalCachedMapOptions.<String, Session>defaults()
+        .cacheSize(5000)
+        .evictionPolicy(LocalCachedMapOptions.EvictionPolicy.LFU)
+        .invalidationPolicy(LocalCachedMapOptions.InvalidationPolicy.ON_CHANGE_WITH_CLEAR_ON_RECONNECT);
+
+RLocalCachedMapCache<String, Session> sessionCache =
+        redisson.getLocalCachedMapCache("sessions", options);
+
+// Entry expires from Redis/Valkey after 30 minutes (server-side TTL)
+sessionCache.put("sess-abc", new Session("user-1"), 30, TimeUnit.MINUTES);
+
+Session session = sessionCache.get("sess-abc"); // hits local cache
+```
+
+## Performance characteristics
+
+| Scenario | Approximate speedup |
+|----------|---------------------|
+| Local cache hit (RLocalCachedMap) | Up to **45x** faster than a network round-trip |
+| Native RESP3 tracking hit (RClientSideCaching) | Up to **45x** faster than a network round-trip |
+| Local cache miss (falls through to Redis/Valkey) | Same latency as a standard `RMap` read |
+
+<Note>
+  Speedups are measured against typical LAN latency (sub-millisecond round-trips).
+  Gains are proportionally larger in high-latency environments.
+</Note>
+
+<Columns cols={2}>
+  <Card title="API models" icon="layers" href="/advanced/api-models">
+    Use local cached maps with reactive or RxJava APIs.
+  </Card>
+  <Card title="Observability" icon="chart-line" href="/advanced/observability">
+    Monitor local cache hits, misses, and evictions with Micrometer metrics.
+  </Card>
+</Columns>

@@ -1,0 +1,702 @@
+---
+title: "Locks and synchronizers"
+description: "Distributed locking primitives for coordinating access to shared resources across JVM instances and Redis or Valkey nodes."
+---
+
+Redisson provides a comprehensive set of distributed locking and synchronization primitives backed by Redis or Valkey. All lock objects implement standard Java interfaces (`Lock`, `ReadWriteLock`, `Semaphore`, etc.), making them drop-in replacements for their in-process equivalents.
+
+## Watchdog mechanism
+
+When a lock is acquired without an explicit `leaseTime`, Redisson automatically starts a **watchdog** background task that periodically renews the lock expiration while the lock holder is alive. This prevents a lock from expiring mid-operation if processing takes longer than expected.
+
+<Note>
+The default watchdog timeout is **30 seconds**, configurable via `Config.lockWatchdogTimeout`. The watchdog renews the lock at one-third of the timeout interval. If the Redisson instance that holds the lock crashes, the watchdog stops, and the lock expires automatically — preventing permanent deadlock.
+</Note>
+
+When you supply a `leaseTime` parameter, the watchdog is disabled and the lock expires after exactly that duration regardless of whether the holder is still alive.
+
+---
+
+## Lock (RLock)
+
+`RLock` is a distributed reentrant lock backed by Redis or Valkey pub/sub for efficient waiting. It implements the Java `Lock` interface and follows its specification: only the thread that acquired the lock may release it. Attempting to unlock from a different thread throws `IllegalMonitorStateException`.
+
+<Tabs>
+  <Tab title="Sync">
+    ```java
+    RLock lock = redisson.getLock("myLock");
+
+    // acquire and hold indefinitely (watchdog auto-renews)
+    lock.lock();
+
+    // acquire and auto-release after 10 seconds
+    lock.lock(10, TimeUnit.SECONDS);
+
+    // wait up to 100 seconds to acquire, then auto-release after 10 seconds
+    boolean res = lock.tryLock(100, 10, TimeUnit.SECONDS);
+    if (res) {
+        try {
+            // critical section
+        } finally {
+            lock.unlock();
+        }
+    }
+    ```
+  </Tab>
+  <Tab title="Async">
+    ```java
+    RLock lock = redisson.getLock("myLock");
+
+    RFuture<Void> lockFuture = lock.lockAsync();
+
+    // acquire and auto-release after 10 seconds
+    RFuture<Void> lockFuture = lock.lockAsync(10, TimeUnit.SECONDS);
+
+    // wait up to 100 seconds, auto-release after 10 seconds
+    RFuture<Boolean> lockFuture = lock.tryLockAsync(100, 10, TimeUnit.SECONDS);
+
+    lockFuture.whenComplete((res, exception) -> {
+        // critical section
+        lock.unlockAsync();
+    });
+    ```
+  </Tab>
+  <Tab title="Reactive">
+    ```java
+    RedissonReactiveClient redisson = redissonClient.reactive();
+    RLockReactive lock = redisson.getLock("myLock");
+
+    Mono<Void> lockMono = lock.lock();
+
+    // acquire and auto-release after 10 seconds
+    Mono<Void> lockMono = lock.lock(10, TimeUnit.SECONDS);
+
+    // wait up to 100 seconds, auto-release after 10 seconds
+    Mono<Boolean> lockMono = lock.tryLock(100, 10, TimeUnit.SECONDS);
+
+    lockMono.doOnNext(res -> {
+        // critical section
+    })
+    .doFinally(signalType -> lock.unlock().subscribe())
+    .subscribe();
+    ```
+  </Tab>
+</Tabs>
+
+---
+
+## Fair lock (RFairLock)
+
+`RFairLock` extends `RLock` to guarantee **FIFO acquisition order**. Threads acquire the lock in the exact order they requested it. If a waiting thread dies, Redisson waits up to 5 seconds for it to return before moving to the next waiter — so 5 dead threads introduce a 25-second delay.
+
+<Warning>
+The 5-second dead-thread grace period is built into the fair lock protocol. Avoid using fair locks when your threads may die frequently.
+</Warning>
+
+<Tabs>
+  <Tab title="Sync">
+    ```java
+    RLock lock = redisson.getFairLock("myLock");
+
+    lock.lock();
+
+    // acquire and auto-release after 10 seconds
+    lock.lock(10, TimeUnit.SECONDS);
+
+    // wait up to 100 seconds, auto-release after 10 seconds
+    boolean res = lock.tryLock(100, 10, TimeUnit.SECONDS);
+    if (res) {
+        try {
+            // critical section
+        } finally {
+            lock.unlock();
+        }
+    }
+    ```
+  </Tab>
+  <Tab title="Async">
+    ```java
+    RLock lock = redisson.getFairLock("myLock");
+
+    RFuture<Void> lockFuture = lock.lockAsync();
+
+    // acquire and auto-release after 10 seconds
+    RFuture<Void> lockFuture = lock.lockAsync(10, TimeUnit.SECONDS);
+
+    // wait up to 100 seconds, auto-release after 10 seconds
+    RFuture<Boolean> lockFuture = lock.tryLockAsync(100, 10, TimeUnit.SECONDS);
+
+    lockFuture.whenComplete((res, exception) -> {
+        // critical section
+        lock.unlockAsync();
+    });
+    ```
+  </Tab>
+  <Tab title="Reactive">
+    ```java
+    RedissonReactiveClient redisson = redissonClient.reactive();
+    RLockReactive lock = redisson.getFairLock("myLock");
+
+    long threadId = Thread.currentThread().getId();
+    Mono<Void> lockMono = lock.lock(threadId);
+
+    // acquire and auto-release after 10 seconds
+    Mono<Void> lockMono = lock.lock(10, TimeUnit.SECONDS, threadId);
+
+    // wait up to 100 seconds, auto-release after 10 seconds
+    Mono<Boolean> lockMono = lock.tryLock(100, 10, TimeUnit.SECONDS, threadId);
+
+    lockMono.doOnSuccess(res -> {
+        // critical section
+    })
+    .doFinally(r -> lock.unlock(threadId).subscribe())
+    .subscribe();
+    ```
+  </Tab>
+</Tabs>
+
+---
+
+## Multi lock (RMultiLock)
+
+`RMultiLock` groups multiple `RLock` objects — potentially from different Redisson instances and different Redis nodes — and treats them as a single atomic lock. All constituent locks must be acquired before the multi-lock is considered held.
+
+<Note>
+Each `RLock` in the group may belong to a different Redisson instance, enabling cross-cluster locking.
+</Note>
+
+<Tabs>
+  <Tab title="Sync">
+    ```java
+    RLock lock1 = redisson1.getLock("lock1");
+    RLock lock2 = redisson2.getLock("lock2");
+    RLock lock3 = redisson3.getLock("lock3");
+
+    RLock multiLock = anyRedisson.getMultiLock(lock1, lock2, lock3);
+
+    multiLock.lock();
+
+    // acquire and auto-release after 10 seconds
+    multiLock.lock(10, TimeUnit.SECONDS);
+
+    // wait up to 100 seconds, auto-release after 10 seconds
+    boolean res = multiLock.tryLock(100, 10, TimeUnit.SECONDS);
+    if (res) {
+        try {
+            // critical section
+        } finally {
+            multiLock.unlock();
+        }
+    }
+    ```
+  </Tab>
+  <Tab title="Async">
+    ```java
+    RLock lock1 = redisson1.getLock("lock1");
+    RLock lock2 = redisson2.getLock("lock2");
+    RLock lock3 = redisson3.getLock("lock3");
+
+    RLock multiLock = anyRedisson.getMultiLock(lock1, lock2, lock3);
+
+    long threadId = Thread.currentThread().getId();
+    RFuture<Void> lockFuture = multiLock.lockAsync(threadId);
+
+    // acquire and auto-release after 10 seconds
+    RFuture<Void> lockFuture = multiLock.lockAsync(10, TimeUnit.SECONDS, threadId);
+
+    // wait up to 100 seconds, auto-release after 10 seconds
+    RFuture<Boolean> lockFuture = multiLock.tryLockAsync(100, 10, TimeUnit.SECONDS, threadId);
+
+    lockFuture.whenComplete((res, exception) -> {
+        // critical section
+        multiLock.unlockAsync(threadId);
+    });
+    ```
+  </Tab>
+  <Tab title="Reactive">
+    ```java
+    RedissonReactiveClient anyRedisson = redissonClient.reactive();
+
+    RLockReactive lock1 = redisson1.getLock("lock1");
+    RLockReactive lock2 = redisson2.getLock("lock2");
+    RLockReactive lock3 = redisson3.getLock("lock3");
+
+    RLockReactive multiLock = anyRedisson.getMultiLock(lock1, lock2, lock3);
+
+    long threadId = Thread.currentThread().getId();
+    Mono<Void> lockMono = multiLock.lock(threadId);
+
+    // acquire and auto-release after 10 seconds
+    Mono<Void> lockMono = multiLock.lock(10, TimeUnit.SECONDS, threadId);
+
+    // wait up to 100 seconds, auto-release after 10 seconds
+    Mono<Boolean> lockMono = multiLock.tryLock(100, 10, TimeUnit.SECONDS, threadId);
+
+    lockMono.doOnSuccess(res -> {
+        // critical section
+    })
+    .doFinally(r -> multiLock.unlock(threadId).subscribe())
+    .subscribe();
+    ```
+  </Tab>
+</Tabs>
+
+---
+
+## Red lock (RRedLock)
+
+<Warning>
+`RRedLock` is **deprecated**. The Redlock algorithm has known correctness issues under certain failure scenarios. Use `RLock` (with a single Redis node/cluster) or `RFencedLock` (when fencing tokens are required) instead. See [Martin Kleppmann's analysis](https://martin.kleppmann.com/2016/02/08/how-to-do-distributed-locking.html) for details.
+</Warning>
+
+---
+
+## Read/write lock (RReadWriteLock)
+
+`RReadWriteLock` implements the Java `ReadWriteLock` interface. Multiple concurrent read locks are allowed, but a write lock is exclusive — no other read or write lock may be held simultaneously.
+
+Both read and write lock objects implement `RLock`, so all standard lock methods (`lock`, `tryLock`, `unlock`, `leaseTime`, watchdog) apply.
+
+<Tabs>
+  <Tab title="Sync">
+    ```java
+    RReadWriteLock rwlock = redisson.getReadWriteLock("myLock");
+
+    RLock lock = rwlock.readLock();
+    // or
+    RLock lock = rwlock.writeLock();
+
+    lock.lock();
+
+    // acquire and auto-release after 10 seconds
+    lock.lock(10, TimeUnit.SECONDS);
+
+    // wait up to 100 seconds, auto-release after 10 seconds
+    boolean res = lock.tryLock(100, 10, TimeUnit.SECONDS);
+    if (res) {
+        try {
+            // critical section
+        } finally {
+            lock.unlock();
+        }
+    }
+    ```
+  </Tab>
+  <Tab title="Async">
+    ```java
+    RReadWriteLock rwlock = redisson.getReadWriteLock("myLock");
+
+    long threadId = Thread.currentThread().getId();
+    RLock lock = rwlock.readLock();
+    // or
+    RLock lock = rwlock.writeLock();
+
+    RFuture<Void> lockFuture = lock.lockAsync(threadId);
+
+    // acquire and auto-release after 10 seconds
+    RFuture<Void> lockFuture = lock.lockAsync(10, TimeUnit.SECONDS, threadId);
+
+    // wait up to 100 seconds, auto-release after 10 seconds
+    RFuture<Boolean> lockFuture = lock.tryLockAsync(100, 10, TimeUnit.SECONDS, threadId);
+
+    lockFuture.whenComplete((res, exception) -> {
+        // critical section
+        lock.unlockAsync(threadId);
+    });
+    ```
+  </Tab>
+  <Tab title="Reactive">
+    ```java
+    RedissonReactiveClient redisson = redissonClient.reactive();
+    RReadWriteLockReactive rwlock = redisson.getReadWriteLock("myLock");
+
+    RLockReactive lock = rwlock.readLock();
+    // or
+    RLockReactive lock = rwlock.writeLock();
+
+    long threadId = Thread.currentThread().getId();
+    Mono<Void> lockMono = lock.lock(threadId);
+
+    // acquire and auto-release after 10 seconds
+    Mono<Void> lockMono = lock.lock(10, TimeUnit.SECONDS, threadId);
+
+    // wait up to 100 seconds, auto-release after 10 seconds
+    Mono<Boolean> lockMono = lock.tryLock(100, 10, TimeUnit.SECONDS, threadId);
+
+    lockMono.doOnSuccess(res -> {
+        // critical section
+    })
+    .doFinally(r -> lock.unlock(threadId).subscribe())
+    .subscribe();
+    ```
+  </Tab>
+</Tabs>
+
+---
+
+## Fenced lock (RFencedLock)
+
+`RFencedLock` solves a subtle distributed systems problem: a client may acquire a lock, pause for a long GC or network delay, and then believe it still holds the lock when in fact it has already expired and another client has taken over.
+
+The fenced lock addresses this by returning a monotonically increasing **fencing token** on each acquisition. The protected service must reject any request whose token is less than the highest token it has already seen.
+
+<Tip>
+Use `RFencedLock` whenever the resource being protected can validate tokens — for example, a database write or file system operation where you can include the token as a precondition.
+</Tip>
+
+<Tabs>
+  <Tab title="Sync">
+    ```java
+    RFencedLock lock = redisson.getFencedLock("myLock");
+
+    // acquire and receive the fencing token
+    Long token = lock.lockAndGetToken();
+
+    // acquire and auto-release after 10 seconds
+    token = lock.lockAndGetToken(10, TimeUnit.SECONDS);
+
+    // wait up to 100 seconds, auto-release after 10 seconds
+    Long token = lock.tryLockAndGetToken(100, 10, TimeUnit.SECONDS);
+    if (token != null) {
+        try {
+            // verify token >= previously seen token before proceeding
+        } finally {
+            lock.unlock();
+        }
+    }
+    ```
+  </Tab>
+  <Tab title="Async">
+    ```java
+    RFencedLock lock = redisson.getFencedLock("myLock");
+
+    RFuture<Long> lockFuture = lock.lockAndGetTokenAsync();
+
+    // acquire and auto-release after 10 seconds
+    RFuture<Long> lockFuture = lock.lockAndGetTokenAsync(10, TimeUnit.SECONDS);
+
+    // wait up to 100 seconds, auto-release after 10 seconds
+    RFuture<Long> lockFuture = lock.tryLockAndGetTokenAsync(100, 10, TimeUnit.SECONDS);
+
+    long threadId = Thread.currentThread().getId();
+    lockFuture.whenComplete((token, exception) -> {
+        if (token != null) {
+            try {
+                // verify token >= previously seen token before proceeding
+            } finally {
+                lock.unlockAsync(threadId);
+            }
+        }
+    });
+    ```
+  </Tab>
+  <Tab title="Reactive">
+    ```java
+    RedissonReactiveClient redisson = redissonClient.reactive();
+    RFencedLockReactive lock = redisson.getFencedLock("myLock");
+
+    long threadId = Thread.currentThread().getId();
+    Mono<Long> lockMono = lock.lockAndGetToken();
+
+    // acquire and auto-release after 10 seconds
+    Mono<Long> lockMono = lock.lockAndGetToken(10, TimeUnit.SECONDS);
+
+    // wait up to 100 seconds, auto-release after 10 seconds
+    Mono<Long> lockMono = lock.tryLockAndGetToken(100, 10, TimeUnit.SECONDS);
+
+    lockMono.doOnSuccess(token -> {
+        if (token != null) {
+            try {
+                // verify token >= previously seen token before proceeding
+            } finally {
+                lock.unlock(threadId).subscribe();
+            }
+        }
+    })
+    .subscribe();
+    ```
+  </Tab>
+</Tabs>
+
+---
+
+## Spin lock (RSpinLock)
+
+`RSpinLock` is a reentrant lock that uses **exponential backoff** instead of Redis pub/sub to wait for lock availability. This makes it preferable in scenarios where thousands of locks are acquired and released per second, because pub/sub messages fan out to all cluster nodes and can saturate network bandwidth and Redis CPU.
+
+<Note>
+Use `RSpinLock` for high-throughput, short-duration locks. For longer-held locks or lower contention, prefer `RLock` to avoid busy-waiting overhead.
+</Note>
+
+<Tabs>
+  <Tab title="Sync">
+    ```java
+    RLock lock = redisson.getSpinLock("myLock");
+
+    lock.lock();
+
+    // acquire and auto-release after 10 seconds
+    lock.lock(10, TimeUnit.SECONDS);
+
+    // wait up to 100 seconds, auto-release after 10 seconds
+    boolean res = lock.tryLock(100, 10, TimeUnit.SECONDS);
+    if (res) {
+        try {
+            // critical section
+        } finally {
+            lock.unlock();
+        }
+    }
+    ```
+  </Tab>
+  <Tab title="Async">
+    ```java
+    RLock lock = redisson.getSpinLock("myLock");
+
+    long threadId = Thread.currentThread().getId();
+    RFuture<Void> lockFuture = lock.lockAsync(threadId);
+
+    // acquire and auto-release after 10 seconds
+    RFuture<Void> lockFuture = lock.lockAsync(10, TimeUnit.SECONDS, threadId);
+
+    // wait up to 100 seconds, auto-release after 10 seconds
+    RFuture<Boolean> lockFuture = lock.tryLockAsync(100, 10, TimeUnit.SECONDS, threadId);
+
+    lockFuture.whenComplete((res, exception) -> {
+        // critical section
+        lock.unlockAsync(threadId);
+    });
+    ```
+  </Tab>
+  <Tab title="Reactive">
+    ```java
+    RedissonReactiveClient redisson = redissonClient.reactive();
+    RLockReactive lock = redisson.getSpinLock("myLock");
+
+    long threadId = Thread.currentThread().getId();
+    Mono<Void> lockMono = lock.lock(threadId);
+
+    // acquire and auto-release after 10 seconds
+    Mono<Void> lockMono = lock.lock(10, TimeUnit.SECONDS, threadId);
+
+    // wait up to 100 seconds, auto-release after 10 seconds
+    Mono<Boolean> lockMono = lock.tryLock(100, 10, TimeUnit.SECONDS, threadId);
+
+    lockMono.doOnSuccess(res -> {
+        // critical section
+    })
+    .doFinally(r -> lock.unlock(threadId).subscribe())
+    .subscribe();
+    ```
+  </Tab>
+</Tabs>
+
+---
+
+## Semaphore (RSemaphore)
+
+`RSemaphore` is a distributed counting semaphore similar to `java.util.concurrent.Semaphore`. It can be optionally pre-initialized with a permit count via `trySetPermits(permits)`.
+
+<Tabs>
+  <Tab title="Sync">
+    ```java
+    RSemaphore semaphore = redisson.getSemaphore("mySemaphore");
+
+    // acquire a single permit
+    semaphore.acquire();
+
+    // or acquire 10 permits
+    semaphore.acquire(10);
+
+    // try to acquire without waiting
+    boolean res = semaphore.tryAcquire();
+
+    // try to acquire, wait up to 15 seconds
+    boolean res = semaphore.tryAcquire(15, TimeUnit.SECONDS);
+
+    // try to acquire 10 permits, wait up to 15 seconds
+    boolean res = semaphore.tryAcquire(10, 15, TimeUnit.SECONDS);
+    if (res) {
+        try {
+            // critical section
+        } finally {
+            semaphore.release();
+        }
+    }
+    ```
+  </Tab>
+  <Tab title="Async">
+    ```java
+    RSemaphore semaphore = redisson.getSemaphore("mySemaphore");
+
+    RFuture<Void> acquireFuture = semaphore.acquireAsync();
+
+    // or acquire 10 permits
+    RFuture<Void> acquireFuture = semaphore.acquireAsync(10);
+
+    // try to acquire 10 permits, wait up to 15 seconds
+    RFuture<Boolean> acquireFuture = semaphore.tryAcquireAsync(10, 15, TimeUnit.SECONDS);
+
+    acquireFuture.whenComplete((res, exception) -> {
+        // critical section
+        semaphore.releaseAsync();
+    });
+    ```
+  </Tab>
+  <Tab title="Reactive">
+    ```java
+    RedissonReactiveClient redisson = redissonClient.reactive();
+    RSemaphoreReactive semaphore = redisson.getSemaphore("mySemaphore");
+
+    Mono<Void> acquireMono = semaphore.acquire();
+
+    // try to acquire 10 permits, wait up to 15 seconds
+    Mono<Boolean> acquireMono = semaphore.tryAcquire(10, 15, TimeUnit.SECONDS);
+
+    acquireMono.doOnSuccess(res -> {
+        // critical section
+    })
+    .doFinally(r -> semaphore.release().subscribe())
+    .subscribe();
+    ```
+  </Tab>
+</Tabs>
+
+---
+
+## Permit expirable semaphore (RPermitExpirableSemaphore)
+
+`RPermitExpirableSemaphore` extends the semaphore concept by giving each acquired permit a unique string ID and an optional lease time (TTL). A permit can only be released using its ID, which prevents accidental double-release.
+
+Must be initialized with `trySetPermits(permits)` before use. Permits can be added or removed at runtime via `addPermits(permits)`.
+
+<Tabs>
+  <Tab title="Sync">
+    ```java
+    RPermitExpirableSemaphore semaphore = redisson.getPermitExpirableSemaphore("mySemaphore");
+
+    semaphore.trySetPermits(23);
+
+    // acquire a permit — returns its unique ID
+    String id = semaphore.acquire();
+
+    // acquire with 10-second TTL
+    String id = semaphore.acquire(10, TimeUnit.SECONDS);
+
+    // try to acquire (non-blocking)
+    String id = semaphore.tryAcquire();
+
+    // try to acquire with 15-second TTL, wait up to 10 seconds
+    String id = semaphore.tryAcquire(10, 15, TimeUnit.SECONDS);
+    if (id != null) {
+        try {
+            // critical section
+        } finally {
+            semaphore.release(id);
+        }
+    }
+    ```
+  </Tab>
+  <Tab title="Async">
+    ```java
+    RPermitExpirableSemaphore semaphore = redisson.getPermitExpirableSemaphore("mySemaphore");
+
+    RFuture<Boolean> setFuture = semaphore.trySetPermitsAsync(23);
+
+    // acquire with 10-second TTL
+    RFuture<String> acquireFuture = semaphore.acquireAsync(10, TimeUnit.SECONDS);
+
+    // try to acquire with 15-second TTL, wait up to 10 seconds
+    RFuture<String> acquireFuture = semaphore.tryAcquireAsync(10, 15, TimeUnit.SECONDS);
+    acquireFuture.whenComplete((id, exception) -> {
+        // critical section
+        semaphore.releaseAsync(id);
+    });
+    ```
+  </Tab>
+  <Tab title="Reactive">
+    ```java
+    RedissonReactiveClient redisson = redissonClient.reactive();
+    RPermitExpirableSemaphoreReactive semaphore = redisson.getPermitExpirableSemaphore("mySemaphore");
+
+    Mono<Boolean> setMono = semaphore.trySetPermits(23);
+
+    // acquire with 10-second TTL
+    Mono<String> acquireMono = semaphore.acquire(10, TimeUnit.SECONDS);
+
+    // try to acquire with 15-second TTL, wait up to 10 seconds
+    Mono<String> acquireMono = semaphore.tryAcquire(10, 15, TimeUnit.SECONDS);
+
+    acquireMono.flatMap(id -> {
+        // critical section
+        return semaphore.release(id);
+    }).subscribe();
+    ```
+  </Tab>
+</Tabs>
+
+---
+
+## CountDownLatch (RCountDownLatch)
+
+`RCountDownLatch` mirrors the behavior of `java.util.concurrent.CountDownLatch` but works across JVM processes. One or more threads call `await()` to block, while other threads call `countDown()` to decrement the counter. When the count reaches zero all waiters are released.
+
+Must be initialized with `trySetCount(count)` before use.
+
+<Tabs>
+  <Tab title="Sync">
+    ```java
+    RCountDownLatch latch = redisson.getCountDownLatch("myCountDownLatch");
+
+    latch.trySetCount(1);
+    // blocks until count reaches zero
+    latch.await();
+
+    // in another thread or JVM:
+    RCountDownLatch latch = redisson.getCountDownLatch("myCountDownLatch");
+    latch.countDown();
+    ```
+  </Tab>
+  <Tab title="Async">
+    ```java
+    RCountDownLatch latch = redisson.getCountDownLatch("myCountDownLatch");
+
+    RFuture<Boolean> setFuture = latch.trySetCountAsync(1);
+    RFuture<Void> awaitFuture = latch.awaitAsync();
+
+    // in another thread or JVM:
+    RCountDownLatch latch = redisson.getCountDownLatch("myCountDownLatch");
+    RFuture<Void> countFuture = latch.countDownAsync();
+    ```
+  </Tab>
+  <Tab title="Reactive">
+    ```java
+    RedissonReactiveClient redisson = redissonClient.reactive();
+    RCountDownLatchReactive latch = redisson.getCountDownLatch("myCountDownLatch");
+
+    Mono<Boolean> setMono = latch.trySetCount(1);
+    Mono<Void> awaitMono = latch.await();
+
+    // in another thread or JVM:
+    RCountDownLatchReactive latch = redisson.getCountDownLatch("myCountDownLatch");
+    Mono<Void> countMono = latch.countDown();
+    ```
+  </Tab>
+</Tabs>
+
+---
+
+## Primitive comparison
+
+| Primitive | Key trait | When to use |
+|---|---|---|
+| `RLock` | Reentrant, pub/sub wait | General-purpose distributed lock |
+| `RFairLock` | FIFO ordering | When acquisition order must be fair |
+| `RMultiLock` | Atomic multi-resource lock | Locking multiple independent keys atomically |
+| `RRedLock` | Redlock algorithm | **Deprecated** — use `RLock` or `RFencedLock` |
+| `RReadWriteLock` | Concurrent reads, exclusive writes | Read-heavy workloads |
+| `RFencedLock` | Fencing token returned on acquisition | Protecting resources that can validate tokens |
+| `RSpinLock` | Exponential-backoff spin wait | Very high-frequency, short-duration locks |
+| `RSemaphore` | Counting permits | Rate limiting, resource pool management |
+| `RPermitExpirableSemaphore` | Per-permit TTL | Leased permits that expire independently |
+| `RCountDownLatch` | Barrier synchronization | Coordinating startup or multi-step workflows |

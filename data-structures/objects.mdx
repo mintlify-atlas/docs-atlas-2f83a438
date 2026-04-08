@@ -1,0 +1,691 @@
+---
+title: "Distributed Objects"
+description: "Redisson distributed object types: RBucket, RJsonBucket, RBinaryStream, RGeo, RBitSet, RBloomFilter, RHyperLogLog, and RRateLimiter backed by Redis or Valkey."
+---
+
+Redisson provides a rich set of distributed object types that map directly to Redis/Valkey primitives while exposing thread-safe Java APIs. All objects support Sync, Async, Reactive (Project Reactor), and RxJava3 programming models.
+
+## Object Holder (RBucket)
+
+[`RBucket`](https://static.javadoc.io/org.redisson/redisson/latest/org/redisson/api/RBucket.html) is a holder for any serializable object. Size is limited to 512 MB. This object is thread-safe.
+
+Key operations: `set`, `get`, `trySet` (set if absent), `compareAndSet`, `getAndSet`.
+
+<Tabs>
+  <Tab title="Sync">
+    ```java
+    RBucket<AnyObject> bucket = redisson.getBucket("anyObject");
+
+    bucket.set(new AnyObject(1));
+    AnyObject obj = bucket.get();
+
+    bucket.trySet(new AnyObject(3));
+    bucket.compareAndSet(new AnyObject(4), new AnyObject(5));
+    bucket.getAndSet(new AnyObject(6));
+    ```
+  </Tab>
+  <Tab title="Async">
+    ```java
+    RBucket<AnyObject> bucket = redisson.getBucket("anyObject");
+
+    RFuture<Void> future = bucket.setAsync(new AnyObject(1));
+    RFuture<AnyObject> objFuture = bucket.getAsync();
+
+    RFuture<Boolean> tsFuture = bucket.trySetAsync(new AnyObject(3));
+    RFuture<Boolean> csFuture = bucket.compareAndSetAsync(new AnyObject(4), new AnyObject(5));
+    RFuture<AnyObject> gsFuture = bucket.getAndSetAsync(new AnyObject(6));
+    ```
+  </Tab>
+  <Tab title="Reactive">
+    ```java
+    RedissonReactiveClient redisson = redissonClient.reactive();
+    RBucketReactive<AnyObject> bucket = redisson.getBucket("anyObject");
+
+    Mono<Void> mono = bucket.set(new AnyObject(1));
+    Mono<AnyObject> objMono = bucket.get();
+
+    Mono<Boolean> tsMono = bucket.trySet(new AnyObject(3));
+    Mono<Boolean> csMono = bucket.compareAndSet(new AnyObject(4), new AnyObject(5));
+    Mono<AnyObject> gsMono = bucket.getAndSet(new AnyObject(6));
+    ```
+  </Tab>
+  <Tab title="RxJava3">
+    ```java
+    RedissonRxClient redisson = redissonClient.rxJava();
+    RBucketRx<AnyObject> bucket = redisson.getBucket("anyObject");
+
+    Completable rx = bucket.set(new AnyObject(1));
+    Maybe<AnyObject> objRx = bucket.get();
+
+    Single<Boolean> tsRx = bucket.trySet(new AnyObject(3));
+    Single<Boolean> csRx = bucket.compareAndSet(new AnyObject(4), new AnyObject(5));
+    Maybe<AnyObject> gsRx = bucket.getAndSet(new AnyObject(6));
+    ```
+  </Tab>
+</Tabs>
+
+### Bulk Operations (RBuckets)
+
+Use [`RBuckets`](https://static.javadoc.io/org.redisson/redisson/latest/org/redisson/api/RBuckets.html) to read or write multiple buckets atomically in a single round-trip.
+
+<Tabs>
+  <Tab title="Sync">
+    ```java
+    RBuckets buckets = redisson.getBuckets();
+
+    // Get all bucket values in one call
+    Map<String, V> loadedBuckets = buckets.get("myBucket1", "myBucket2", "myBucket3");
+
+    Map<String, Object> map = new HashMap<>();
+    map.put("myBucket1", new MyObject());
+    map.put("myBucket2", new MyObject());
+
+    // Set all or nothing if any bucket already exists
+    buckets.trySet(map);
+    // Store all at once
+    buckets.set(map);
+    ```
+  </Tab>
+  <Tab title="Async">
+    ```java
+    RBuckets buckets = redisson.getBuckets();
+
+    RFuture<Map<String, V>> bucketsFuture = buckets.getAsync("myBucket1", "myBucket2", "myBucket3");
+
+    Map<String, Object> map = new HashMap<>();
+    map.put("myBucket1", new MyObject());
+    map.put("myBucket2", new MyObject());
+
+    RFuture<Boolean> tsFuture = buckets.trySetAsync(map);
+    RFuture<Void> sFuture = buckets.setAsync(map);
+    ```
+  </Tab>
+  <Tab title="Reactive">
+    ```java
+    RedissonReactiveClient redisson = redissonClient.reactive();
+    RBucketsReactive buckets = redisson.getBuckets();
+
+    Mono<Map<String, V>> bucketsMono = buckets.getAsync("myBucket1", "myBucket2", "myBucket3");
+
+    Map<String, Object> map = new HashMap<>();
+    map.put("myBucket1", new MyObject());
+    map.put("myBucket2", new MyObject());
+
+    Mono<Boolean> tsMono = buckets.trySet(map);
+    Mono<Void> sMono = buckets.set(map);
+    ```
+  </Tab>
+  <Tab title="RxJava3">
+    ```java
+    RedissonRxClient redisson = redissonClient.rxJava();
+    RBucketsRx buckets = redisson.getBuckets();
+
+    Single<Map<String, V>> bucketsRx = buckets.get("myBucket1", "myBucket2", "myBucket3");
+
+    Map<String, Object> map = new HashMap<>();
+    map.put("myBucket1", new MyObject());
+    map.put("myBucket2", new MyObject());
+
+    Single<Boolean> tsRx = buckets.trySet(map);
+    Completable sRx = buckets.set(map);
+    ```
+  </Tab>
+</Tabs>
+
+### Listeners
+
+Redisson allows binding listeners per `RBucket` object. Requires `notify-keyspace-events` to be enabled on the Redis/Valkey side.
+
+| Listener | Event | `notify-keyspace-events` |
+|---|---|---|
+| `TrackingListener` | Data created/updated after read | — |
+| `SetObjectListener` | Data created/updated | `E$` |
+| `ExpiredObjectListener` | Object expired | `Ex` |
+| `DeletedObjectListener` | Object deleted | `Ex` |
+
+```java
+RBucket<String> bucket = redisson.getBucket("anyObject");
+
+int setListenerId = bucket.addListener(new SetObjectListener() {
+    @Override
+    public void onSet(String name) {
+        // handle set event
+    }
+});
+
+int deletedListenerId = bucket.addListener(new DeletedObjectListener() {
+    @Override
+    public void onDeleted(String name) {
+        // handle delete event
+    }
+});
+
+bucket.removeListener(setListenerId);
+bucket.removeListener(deletedListenerId);
+```
+
+---
+
+## JSON Object Holder (RJsonBucket)
+
+[`RJsonBucket`](https://static.javadoc.io/org.redisson/redisson/latest/org/redisson/api/RJsonBucket.html) stores data in JSON format using Redis `JSON.*` commands. Encoding/decoding is handled by `JsonCodec`; the available implementation is `org.redisson.codec.JacksonCodec`. This object is thread-safe.
+
+<Note>
+  For a key-value JSON store with local cache support, use [JSON Store](/data-structures/collections#json-store) instead.
+</Note>
+
+<Tabs>
+  <Tab title="Sync">
+    ```java
+    RJsonBucket<AnyObject> bucket = redisson.getJsonBucket("anyObject", new JacksonCodec<>(AnyObject.class));
+
+    bucket.set(new AnyObject(1));
+    AnyObject obj = bucket.get();
+
+    bucket.trySet(new AnyObject(3));
+    bucket.compareAndSet(new AnyObject(4), new AnyObject(5));
+    bucket.getAndSet(new AnyObject(6));
+
+    // Query a specific path with JsonPath
+    List<String> values = bucket.get(new JacksonCodec<>(new TypeReference<List<String>>() {}), "values");
+
+    // Append to a JSON array
+    long count = bucket.arrayAppend("$.obj.values", "t3", "t4");
+    ```
+  </Tab>
+  <Tab title="Async">
+    ```java
+    RJsonBucket<AnyObject> bucket = redisson.getJsonBucket("anyObject", new JacksonCodec<>(AnyObject.class));
+
+    RFuture<Void> future = bucket.setAsync(new AnyObject(1));
+    RFuture<AnyObject> objFuture = bucket.getAsync();
+
+    RFuture<Boolean> tsFuture = bucket.trySetAsync(new AnyObject(3));
+    RFuture<Boolean> csFuture = bucket.compareAndSetAsync(new AnyObject(4), new AnyObject(5));
+    RFuture<AnyObject> gsFuture = bucket.getAndSetAsync(new AnyObject(6));
+
+    RFuture<List<String>> gFuture = bucket.getAsync(new JacksonCodec<>(new TypeReference<List<String>>() {}), "obj.values");
+    RFuture<Long> aaFuture = bucket.arrayAppendAsync("$.obj.values", "t3", "t4");
+    ```
+  </Tab>
+  <Tab title="Reactive">
+    ```java
+    RedissonReactiveClient redisson = redissonClient.reactive();
+    RJsonBucketReactive<AnyObject> bucket = redisson.getJsonBucket("anyObject", new JacksonCodec<>(AnyObject.class));
+
+    Mono<Void> mono = bucket.set(new AnyObject(1));
+    Mono<AnyObject> objMono = bucket.get();
+
+    Mono<Boolean> tsMono = bucket.trySet(new AnyObject(3));
+    Mono<Boolean> csMono = bucket.compareAndSet(new AnyObject(4), new AnyObject(5));
+    Mono<AnyObject> gsMono = bucket.getAndSet(new AnyObject(6));
+
+    Mono<List<String>> vsMono = bucket.get(new JacksonCodec<>(new TypeReference<List<String>>() {}), "values");
+    Mono<Long> aaMono = bucket.arrayAppend("$.obj.values", "t3", "t4");
+    ```
+  </Tab>
+  <Tab title="RxJava3">
+    ```java
+    RedissonRxClient redisson = redissonClient.rxJava();
+    RJsonBucketRx<AnyObject> bucket = redisson.getJsonBucket("anyObject", new JacksonCodec<>(AnyObject.class));
+
+    Completable rx = bucket.set(new AnyObject(1));
+    Maybe<AnyObject> objRx = bucket.get();
+
+    Single<Boolean> tsRx = bucket.trySet(new AnyObject(3));
+    Single<Boolean> csRx = bucket.compareAndSet(new AnyObject(4), new AnyObject(5));
+    Maybe<AnyObject> gsRx = bucket.getAndSet(new AnyObject(6));
+
+    Single<List<String>> valuesRx = bucket.get(new JacksonCodec<>(new TypeReference<List<String>>() {}), "values");
+    Single<Long> aaRx = bucket.arrayAppend("$.obj.values", "t3", "t4");
+    ```
+  </Tab>
+</Tabs>
+
+---
+
+## Binary Stream Holder (RBinaryStream)
+
+[`RBinaryStream`](https://www.javadoc.io/doc/org.redisson/redisson/latest/org/redisson/api/RBinaryStream.html) holds a sequence of bytes and extends `RBucket`. Size is limited to 512 MB. This object is thread-safe.
+
+It exposes `java.io.InputStream`/`OutputStream`, `SeekableByteChannel`, and `AsynchronousByteChannel` interfaces for byte-level access.
+
+<Tabs>
+  <Tab title="Sync">
+    ```java
+    RBinaryStream stream = redisson.getBinaryStream("anyStream");
+
+    byte[] content = ...;
+    stream.set(content);
+    stream.getAndSet(content);
+    stream.trySet(content);
+    stream.compareAndSet(oldContent, content);
+    ```
+  </Tab>
+  <Tab title="Async">
+    ```java
+    RBinaryStream stream = redisson.getBinaryStream("anyStream");
+
+    byte[] content = ...;
+    RFuture<Void> future = stream.set(content);
+    RFuture<byte[]> gsFuture = stream.getAndSet(content);
+    RFuture<Boolean> tsFuture = stream.trySet(content);
+    RFuture<Boolean> csFuture = stream.compareAndSet(oldContent, content);
+    ```
+  </Tab>
+  <Tab title="Reactive">
+    ```java
+    RedissonReactiveClient redisson = redissonClient.reactive();
+    RBinaryStreamReactive stream = redisson.getBinaryStream("anyStream");
+
+    ByteBuffer content = ...;
+    Mono<Void> mono = stream.set(content);
+    Mono<byte[]> gsMono = stream.getAndSet(content);
+    Mono<Boolean> tsMono = stream.trySet(content);
+    Mono<Boolean> csMono = stream.compareAndSet(oldContent, content);
+
+    Mono<Integer> writeMono = stream.write(content);
+    stream.position(0);
+    Mono<Integer> readMono = stream.read(b);
+    ```
+  </Tab>
+  <Tab title="RxJava3">
+    ```java
+    RedissonRxClient redisson = redissonClient.rxJava();
+    RBinaryStreamRx stream = redisson.getBinaryStream("anyStream");
+
+    ByteBuffer content = ...;
+    Completable rx = stream.set(content);
+    Maybe<byte[]> gsRx = stream.getAndSet(content);
+    Single<Boolean> tsRx = stream.trySet(content);
+    Single<Boolean> csRx = stream.compareAndSet(oldContent, content);
+
+    Single<Integer> writeRx = stream.write(content);
+    stream.position(0);
+    Single<Integer> readRx = stream.read(b);
+    ```
+  </Tab>
+</Tabs>
+
+### InputStream / OutputStream
+
+```java
+RBinaryStream stream = redisson.getBinaryStream("anyStream");
+
+InputStream is = stream.getInputStream();
+byte[] readBuffer = new byte[1024];
+is.read(readBuffer);
+
+OutputStream os = stream.getOuputStream();
+byte[] contentToWrite = ...;
+os.write(contentToWrite);
+```
+
+### SeekableByteChannel
+
+```java
+RBinaryStream stream = redisson.getBinaryStream("anyStream");
+
+SeekableByteChannel sbc = stream.getChannel();
+ByteBuffer readBuffer = ByteBuffer.allocate(1024);
+sbc.read(readBuffer);
+
+sbc.position(0);
+
+ByteBuffer contentToWrite = ByteBuffer.wrap(new byte[]{1, 2, 3});
+sbc.write(contentToWrite);
+
+sbc.truncate(234);
+```
+
+### AsynchronousByteChannel
+
+```java
+RBinaryStream stream = redisson.getBinaryStream("anyStream");
+
+AsynchronousByteChannel abc = stream.getAsynchronousChannel();
+ByteBuffer readBuffer = ByteBuffer.allocate(1024);
+abc.read(readBuffer);
+
+ByteBuffer contentToWrite = ByteBuffer.wrap(new byte[]{1, 2, 3});
+abc.write(contentToWrite);
+```
+
+---
+
+## Geospatial Holder (RGeo)
+
+[`RGeo`](https://static.javadoc.io/org.redisson/redisson/latest/org/redisson/api/RGeo.html) stores geospatial items (longitude, latitude, name) and provides distance calculations and radius/box search operations. This object is thread-safe.
+
+<Tabs>
+  <Tab title="Sync">
+    ```java
+    RGeo<String> geo = redisson.getGeo("test");
+
+    geo.add(new GeoEntry(13.361389, 38.115556, "Palermo"),
+            new GeoEntry(15.087269, 37.502669, "Catania"));
+
+    Double distance = geo.dist("Palermo", "Catania", GeoUnit.METERS);
+    Map<String, GeoPosition> positions = geo.pos("test2", "Palermo", "test3", "Catania", "test1");
+
+    List<String> cities = geo.search(GeoSearchArgs.from(15, 37).radius(200, GeoUnit.KILOMETERS));
+    Map<String, GeoPosition> citiesWithPositions = geo.searchWithPosition(GeoSearchArgs.from(15, 37).radius(200, GeoUnit.KILOMETERS));
+    ```
+  </Tab>
+  <Tab title="Async">
+    ```java
+    RGeo<String> geo = redisson.getGeo("test");
+
+    RFuture<Long> addFuture = geo.addAsync(new GeoEntry(13.361389, 38.115556, "Palermo"),
+            new GeoEntry(15.087269, 37.502669, "Catania"));
+
+    RFuture<Double> distanceFuture = geo.distAsync("Palermo", "Catania", GeoUnit.METERS);
+    RFuture<Map<String, GeoPosition>> positionsFuture = geo.posAsync("test2", "Palermo", "test3", "Catania", "test1");
+
+    RFuture<List<String>> citiesFuture = geo.searchAsync(GeoSearchArgs.from(15, 37).radius(200, GeoUnit.KILOMETERS));
+    RFuture<Map<String, GeoPosition>> citiesWithPositions = geo.searchWithPositionAsync(GeoSearchArgs.from(15, 37).radius(200, GeoUnit.KILOMETERS));
+    ```
+  </Tab>
+  <Tab title="Reactive">
+    ```java
+    RedissonReactiveClient redisson = redissonClient.reactive();
+    RGeoReactive<String> geo = redisson.getGeo("test");
+
+    Mono<Long> addMono = geo.add(new GeoEntry(13.361389, 38.115556, "Palermo"),
+            new GeoEntry(15.087269, 37.502669, "Catania"));
+
+    Mono<Double> distanceMono = geo.dist("Palermo", "Catania", GeoUnit.METERS);
+    Mono<Map<String, GeoPosition>> positionsMono = geo.pos("test2", "Palermo", "test3", "Catania", "test1");
+
+    Mono<List<String>> citiesMono = geo.search(GeoSearchArgs.from(15, 37).radius(200, GeoUnit.KILOMETERS));
+    Mono<Map<String, GeoPosition>> citiesWithPositions = geo.searchWithPosition(GeoSearchArgs.from(15, 37).radius(200, GeoUnit.KILOMETERS));
+    ```
+  </Tab>
+  <Tab title="RxJava3">
+    ```java
+    RedissonRxClient redisson = redissonClient.rxJava();
+    RGeoRx<String> geo = redisson.getGeo("test");
+
+    Single<Long> addRx = geo.add(new GeoEntry(13.361389, 38.115556, "Palermo"),
+            new GeoEntry(15.087269, 37.502669, "Catania"));
+
+    Single<Double> distanceRx = geo.dist("Palermo", "Catania", GeoUnit.METERS);
+    Single<Map<String, GeoPosition>> positionsRx = geo.pos("test2", "Palermo", "test3", "Catania", "test1");
+
+    Single<List<String>> citiesRx = geo.search(GeoSearchArgs.from(15, 37).radius(200, GeoUnit.KILOMETERS));
+    Single<Map<String, GeoPosition>> citiesWithPositions = geo.searchWithPosition(GeoSearchArgs.from(15, 37).radius(200, GeoUnit.KILOMETERS));
+    ```
+  </Tab>
+</Tabs>
+
+---
+
+## BitSet (RBitSet)
+
+[`RBitSet`](https://static.javadoc.io/org.redisson/redisson/latest/org/redisson/api/RBitSet.html) provides an API similar to `java.util.BitSet`. It represents a vector of bits that grows as needed. Size is limited to `4,294,967,295` bits. This object is thread-safe.
+
+<Tabs>
+  <Tab title="Sync">
+    ```java
+    RBitSet set = redisson.getBitSet("simpleBitset");
+
+    set.set(0, true);
+    set.set(1812, false);
+    set.clear(0);
+
+    set.and("anotherBitset");
+    set.xor("anotherBitset");
+    ```
+  </Tab>
+  <Tab title="Async">
+    ```java
+    RBitSetAsync set = redisson.getBitSet("simpleBitset");
+
+    RFuture<Boolean> setFuture1 = set.setAsync(0, true);
+    RFuture<Boolean> setFuture2 = set.setAsync(1812, false);
+    RFuture<Void> clearFuture = set.clearAsync(0);
+
+    RFuture<Void> andFuture = set.andAsync("anotherBitset");
+    RFuture<Void> xorFuture = set.xorAsync("anotherBitset");
+    ```
+  </Tab>
+  <Tab title="Reactive">
+    ```java
+    RedissonReactiveClient redisson = redissonClient.reactive();
+    RBitSetReactive set = redisson.getBitSet("simpleBitset");
+
+    Mono<Boolean> setMono1 = set.set(0, true);
+    Mono<Boolean> setMono2 = set.set(1812, false);
+    Mono<Void> clearMono = set.clear(0);
+
+    Mono<Void> andMono = set.and("anotherBitset");
+    Mono<Void> xorMono = set.xor("anotherBitset");
+    ```
+  </Tab>
+  <Tab title="RxJava3">
+    ```java
+    RedissonRxClient redisson = redissonClient.rxJava();
+    RBitSetRx set = redisson.getBitSet("simpleBitset");
+
+    Single<Boolean> setRx1 = set.set(0, true);
+    Single<Boolean> setRx2 = set.set(1812, false);
+    Completable clearRx = set.clear(0);
+
+    Completable andRx = set.and("anotherBitset");
+    Completable xorRx = set.xor("anotherBitset");
+    ```
+  </Tab>
+</Tabs>
+
+### Data Partitioning
+
+Although `RBitSet` is cluster-compatible, its content is not distributed across multiple master nodes. Clustered partitioning is available in **Redisson PRO** via `RClusteredBitSet`, using a distributed roaring bitmap structure. Size is limited by total cluster memory.
+
+| Method | Data Partitioning | Ultra-fast read/write |
+|---|:---:|:---:|
+| `getBitSet()` (open-source) | ❌ | ❌ |
+| `getBitSet()` (Redisson PRO) | ❌ | ✔️ |
+| `getClusteredBitSet()` (Redisson PRO) | ✔️ | ✔️ |
+
+```java
+RClusteredBitSet set = redisson.getClusteredBitSet("simpleBitset");
+set.set(0, true);
+set.set(1812, false);
+set.xor("anotherBitset");
+```
+
+---
+
+## Bloom Filter (RBloomFilter)
+
+[`RBloomFilter`](https://static.javadoc.io/org.redisson/redisson/latest/org/redisson/api/RBloomFilter.html) is a probabilistic data structure for membership testing with configurable false-positive probability. Number of contained bits is limited to `2^32` (up to `2^63` with data partitioning). This object is thread-safe.
+
+<Warning>
+  Must be initialized via `tryInit(expectedInsertions, falseProbability)` before first use.
+</Warning>
+
+<Tabs>
+  <Tab title="Sync">
+    ```java
+    RBloomFilter<SomeObject> bloomFilter = redisson.getBloomFilter("sample");
+    bloomFilter.tryInit(55000000L, 0.03);
+
+    bloomFilter.add(new SomeObject("field1Value", "field2Value"));
+    boolean contains = bloomFilter.contains(new SomeObject("field1Value", "field8Value"));
+    long count = bloomFilter.count();
+    ```
+  </Tab>
+  <Tab title="Async">
+    ```java
+    RBloomFilterAsync<SomeObject> bloomFilter = redisson.getBloomFilter("sample");
+    RFuture<Boolean> initFuture = bloomFilter.tryInitAsync(55000000L, 0.03);
+
+    RFuture<Boolean> addFuture = bloomFilter.addAsync(new SomeObject("field1Value", "field2Value"));
+    RFuture<Boolean> containsFuture = bloomFilter.containsAsync(new SomeObject("field1Value", "field8Value"));
+    RFuture<Long> countFuture = bloomFilter.countAsync();
+    ```
+  </Tab>
+  <Tab title="Reactive">
+    ```java
+    RedissonReactiveClient redissonReactive = redisson.reactive();
+    RBloomFilterReactive<SomeObject> bloomFilter = redissonReactive.getBloomFilter("sample");
+
+    Mono<Boolean> initMono = bloomFilter.tryInit(55000000L, 0.03);
+    Mono<Boolean> addMono = bloomFilter.add(new SomeObject("field1Value", "field2Value"));
+    Mono<Boolean> containsMono = bloomFilter.contains(new SomeObject("field1Value", "field8Value"));
+    Mono<Long> countMono = bloomFilter.count();
+    ```
+  </Tab>
+  <Tab title="RxJava3">
+    ```java
+    RedissonRxClient redissonRx = redisson.rxJava();
+    RBloomFilterRx<SomeObject> bloomFilter = redissonRx.getBloomFilter("sample");
+
+    Single<Boolean> initSingle = bloomFilter.tryInit(55000000L, 0.03);
+    Single<Boolean> addSingle = bloomFilter.add(new SomeObject("field1Value", "field2Value"));
+    Single<Boolean> containsSingle = bloomFilter.contains(new SomeObject("field1Value", "field8Value"));
+    Single<Long> countSingle = bloomFilter.count();
+    ```
+  </Tab>
+</Tabs>
+
+### Data Partitioning
+
+Bloom Filter data partitioning is available only in **Redisson PRO** via `RClusteredBloomFilter`. It uses a more efficient distributed memory allocation algorithm that shrinks space consumed by unused bits across nodes.
+
+| Method | Data Partitioning | Ultra-fast read/write | Bits limit |
+|---|:---:|:---:|:---:|
+| `getBloomFilter()` (open-source) | ❌ | ❌ | 2^32 |
+| `getBloomFilter()` (Redisson PRO) | ❌ | ✔️ | 2^32 |
+| `getClusteredBloomFilter()` (Redisson PRO) | ✔️ | ✔️ | **2^63** |
+
+```java
+RClusteredBloomFilter<SomeObject> bloomFilter = redisson.getClusteredBloomFilter("sample");
+// expectedInsertions = 255000000, falseProbability = 0.03
+bloomFilter.tryInit(255000000L, 0.03);
+bloomFilter.add(new SomeObject("field1Value", "field2Value"));
+bloomFilter.contains(new SomeObject("field1Value", "field8Value"));
+```
+
+---
+
+## HyperLogLog (RHyperLogLog)
+
+[`RHyperLogLog`](https://static.javadoc.io/org.redisson/redisson/latest/org/redisson/api/RHyperLogLog.html) is a probabilistic data structure for cardinality estimation of large datasets with extreme space efficiency. This object is thread-safe.
+
+<Tip>
+  HyperLogLog uses only a small, fixed amount of memory regardless of how many unique elements you add — ideal for counting unique visitors, search terms, or events at scale.
+</Tip>
+
+<Tabs>
+  <Tab title="Sync">
+    ```java
+    RHyperLogLog<Integer> log = redisson.getHyperLogLog("log");
+
+    log.add(1);
+    log.add(2);
+    log.add(3);
+
+    long count = log.count();
+    ```
+  </Tab>
+  <Tab title="Async">
+    ```java
+    RHyperLogLogAsync<Integer> log = redisson.getHyperLogLog("log");
+
+    RFuture<Boolean> add1 = log.addAsync(1);
+    RFuture<Boolean> add2 = log.addAsync(2);
+    RFuture<Boolean> add3 = log.addAsync(3);
+
+    RFuture<Long> countFuture = log.countAsync();
+    ```
+  </Tab>
+  <Tab title="Reactive">
+    ```java
+    RedissonReactiveClient redisson = redissonClient.reactive();
+    RHyperLogLogReactive<Integer> log = redisson.getHyperLogLog("log");
+
+    Mono<Boolean> add1 = log.add(1);
+    Mono<Boolean> add2 = log.add(2);
+    Mono<Boolean> add3 = log.add(3);
+
+    Mono<Long> countMono = log.count();
+    ```
+  </Tab>
+  <Tab title="RxJava3">
+    ```java
+    RedissonRxClient redisson = redissonClient.rxJava();
+    RHyperLogLogRx<Integer> log = redisson.getHyperLogLog("log");
+
+    Single<Boolean> add1 = log.add(1);
+    Single<Boolean> add2 = log.add(2);
+    Single<Boolean> add3 = log.add(3);
+
+    Single<Long> countRx = log.count();
+    ```
+  </Tab>
+</Tabs>
+
+---
+
+## Rate Limiter (RRateLimiter)
+
+[`RRateLimiter`](https://static.javadoc.io/org.redisson/redisson/latest/org/redisson/api/RRateLimiter.html) restricts the total rate of calls either across all threads and Redisson instances (`OVERALL`) or per Redisson instance (`PER_CLIENT`). Does not guarantee fairness. This object is thread-safe.
+
+<Tabs>
+  <Tab title="Sync">
+    ```java
+    RRateLimiter limiter = redisson.getRateLimiter("myLimiter");
+
+    // 5 permits per 2 seconds
+    limiter.trySetRate(RateType.OVERALL, 5, 2, RateIntervalUnit.SECONDS);
+    limiter.acquire(3);
+    ```
+  </Tab>
+  <Tab title="Async">
+    ```java
+    RRateLimiterAsync limiter = redisson.getRateLimiter("myLimiter");
+
+    RFuture<Boolean> setRateFuture = limiter.trySetRateAsync(RateType.OVERALL, 5, 2, RateIntervalUnit.SECONDS);
+    RFuture<Void> acquireFuture = limiter.acquireAsync(3);
+    ```
+  </Tab>
+  <Tab title="Reactive">
+    ```java
+    RedissonReactiveClient redisson = redissonClient.reactive();
+    RRateLimiterReactive limiter = redisson.getRateLimiter("myLimiter");
+
+    Mono<Boolean> setRateMono = limiter.trySetRate(RateType.OVERALL, 5, 2, RateIntervalUnit.SECONDS);
+    Mono<Void> acquireMono = limiter.acquire(3);
+    ```
+  </Tab>
+  <Tab title="RxJava3">
+    ```java
+    RedissonRxClient redisson = redissonClient.rxJava();
+    RRateLimiterRx limiter = redisson.getRateLimiter("myLimiter");
+
+    Single<Boolean> setRateRx = limiter.trySetRate(RateType.OVERALL, 5, 2, RateIntervalUnit.SECONDS);
+    Completable acquireRx = limiter.acquire(3);
+    ```
+  </Tab>
+</Tabs>
+
+<Note>
+  `RateType.OVERALL` limits across all Redisson instances sharing the same key. `RateType.PER_CLIENT` limits per individual Redisson client instance.
+</Note>
+
+---
+
+## Related Pages
+
+<CardGroup cols={2}>
+  <Card title="Collections" href="/data-structures/collections">
+    Map, Set, List, TimeSeries, VectorSet and more distributed collection types.
+  </Card>
+  <Card title="Queues" href="/data-structures/queues">
+    FIFO, blocking, priority, delayed, stream, and reliable queue implementations.
+  </Card>
+  <Card title="Counters" href="/data-structures/counters">
+    AtomicLong, AtomicDouble, LongAdder, DoubleAdder, and ID generator.
+  </Card>
+</CardGroup>

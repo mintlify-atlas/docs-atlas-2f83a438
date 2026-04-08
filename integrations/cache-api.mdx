@@ -1,0 +1,706 @@
+---
+title: "Cache API implementations"
+description: "Redisson implementations of Spring Cache, JCache (JSR-107), Hibernate 2nd-level cache, MyBatis cache, Quarkus Cache, and Micronaut Cache."
+---
+
+## Spring Cache
+
+Redisson provides multiple Spring Cache manager implementations. See the [Spring Cache](/integrations/spring#spring-cache) section of the Spring integrations page for the full setup guide, including dependency configuration, `CacheManager` setup, YAML config format, and caching annotations.
+
+### Available implementations
+
+| Class name | Local cache | Data partitioning | Ultra-fast read/write |
+|---|---|---|---|
+| `RedissonSpringCacheManager` (open-source) | No | No | No |
+| `RedissonSpringCacheManager` (PRO) | No | No | Yes |
+| `RedissonSpringLocalCachedCacheManager` (PRO) | Yes | No | Yes |
+| `RedissonClusteredSpringCacheManager` (PRO) | No | Yes | Yes |
+| `RedissonClusteredSpringLocalCachedCacheManager` (PRO) | Yes | Yes | Yes |
+| `RedissonSpringCacheV2Manager` (PRO) | No | Yes | Yes |
+| `RedissonSpringLocalCachedCacheV2Manager` (PRO) | Yes | Yes | Yes |
+| `RedissonSpringCacheNativeManager` (open-source) | No | No | No |
+| `RedissonSpringCacheNativeManager` (PRO) | No | No | Yes |
+| `RedissonSpringLocalCachedCacheNativeManager` (PRO) | Yes | No | Yes |
+| `RedissonClusteredSpringCacheNativeManager` (PRO) | No | Yes | Yes |
+| `RedissonClusteredSpringLocalCachedCacheNativeManager` (PRO) | Yes | Yes | Yes |
+
+<Note>Native eviction managers require Valkey 9.0+ or Redis 7.4+.</Note>
+
+---
+
+## JCache API (JSR-107)
+
+Redisson provides a fully compliant JCache API (JSR-107) implementation for Redis and Valkey. The implementation passes all TCK tests.
+
+### Eviction and implementation options
+
+| Implementation | Local cache | Data partitioning | Ultra-fast read/write | Fallback mode |
+|---|---|---|---|---|
+| `JCache` (open-source) | No | No | No | No |
+| `JCache` (PRO) | No | No | Yes | Yes |
+| `JCache with local cache` (PRO) | Yes | No | Yes | Yes |
+| `JCache with data partitioning` (PRO) | No | Yes | Yes | Yes |
+| `JCache with local cache and data partitioning` (PRO) | Yes | Yes | Yes | Yes |
+| `JCache V2` (PRO, advanced eviction) | No | Yes | Yes | Yes |
+| `JCache V2 with local cache` (PRO, advanced eviction) | Yes | Yes | Yes | Yes |
+| `JCache native` (PRO, native eviction) | No | No | Yes | Yes |
+| `JCache native with data partitioning` (PRO, native eviction) | No | Yes | Yes | Yes |
+| `JCache native with local cache and data partitioning` (PRO, native eviction) | Yes | Yes | Yes | Yes |
+
+<Note>Native eviction implementations require Valkey 9.0+ or Redis 7.4+.</Note>
+
+### Setup
+
+<Steps>
+  <Step title="Add the dependency">
+    The JCache implementation is included with the main Redisson artifact.
+
+    <CodeGroup>
+
+    ```xml Maven (Redisson PRO)
+    <dependency>
+        <groupId>pro.redisson</groupId>
+        <artifactId>redisson</artifactId>
+        <version>3.45.0</version>
+    </dependency>
+    ```
+
+    ```xml Maven (Community Edition)
+    <dependency>
+        <groupId>org.redisson</groupId>
+        <artifactId>redisson</artifactId>
+        <version>3.45.0</version>
+    </dependency>
+    ```
+
+    ```groovy Gradle (Redisson PRO)
+    compile 'pro.redisson:redisson:3.45.0'
+    ```
+
+    ```groovy Gradle (Community Edition)
+    compile 'org.redisson:redisson:3.45.0'
+    ```
+
+    </CodeGroup>
+  </Step>
+
+  <Step title="Create a cache manager and cache">
+    <Tabs>
+      <Tab title="Default config path">
+        Redisson looks for the config file at `/redisson-jcache.yaml` by default:
+
+        ```java
+        // Scripted eviction (open-source)
+        MutableConfiguration<String, String> config = new MutableConfiguration<>();
+
+        // Advanced eviction (PRO)
+        // V2Configuration<String, String> config = new V2Configuration<>();
+
+        // Native eviction (PRO)
+        // NativeConfiguration<String, String> config = new NativeConfiguration<>();
+
+        CacheManager manager = Caching.getCachingProvider().getCacheManager();
+        Cache<String, String> cache = manager.createCache("namedCache", config);
+        ```
+      </Tab>
+      <Tab title="Custom config path">
+        ```java
+        MutableConfiguration<String, String> config = new MutableConfiguration<>();
+
+        URI redissonConfigUri = getClass().getResource("redisson-jcache.yaml").toURI();
+        CacheManager manager = Caching.getCachingProvider().getCacheManager(redissonConfigUri, null);
+        Cache<String, String> cache = manager.createCache("namedCache", config);
+        ```
+      </Tab>
+      <Tab title="From Redisson Config object">
+        ```java
+        MutableConfiguration<String, String> jcacheConfig = new MutableConfiguration<>();
+
+        Config redissonCfg = ...
+        Configuration<String, String> config = RedissonConfiguration.fromConfig(redissonCfg, jcacheConfig);
+
+        CacheManager manager = Caching.getCachingProvider().getCacheManager();
+        Cache<String, String> cache = manager.createCache("namedCache", config);
+        ```
+      </Tab>
+      <Tab title="From Redisson instance">
+        ```java
+        MutableConfiguration<String, String> jcacheConfig = new MutableConfiguration<>();
+
+        RedissonClient redisson = ...
+        Configuration<String, String> config = RedissonConfiguration.fromInstance(redisson, jcacheConfig);
+
+        CacheManager manager = Caching.getCachingProvider().getCacheManager();
+        Cache<String, String> cache = manager.createCache("namedCache", config);
+        ```
+      </Tab>
+    </Tabs>
+  </Step>
+</Steps>
+
+### Local cache configuration
+
+```java
+LocalCacheConfiguration<String, String> configuration = new LocalCacheConfiguration<>()
+    // Store cache misses locally. Default: false
+    .storeCacheMiss(false)
+    // LOCALCACHE or LOCALCACHE_REDIS
+    .storeMode(StoreMode.LOCALCACHE_REDIS)
+    // REDISSON or CAFFEINE
+    .cacheProvider(CacheProvider.REDISSON)
+    // LFU, LRU, SOFT, WEAK, or NONE
+    .evictionPolicy(EvictionPolicy.NONE)
+    // 0 = unbounded
+    .cacheSize(1000)
+    // CLEAR, LOAD, or NONE
+    .reconnectionStrategy(ReconnectionStrategy.NONE)
+    // INVALIDATE, UPDATE, or NONE
+    .syncStrategy(SyncStrategy.INVALIDATE)
+    .timeToLive(Duration.ofSeconds(10))
+    .maxIdle(Duration.ofSeconds(10));
+```
+
+### Open Liberty / WebSphere Liberty integration
+
+```xml
+<library id="jCacheVendorLib">
+    <file name="${shared.resource.dir}/redisson-all-3.43.0.jar"/>
+</library>
+
+<cacheManager id="CacheManager" uri="file:${server.config.dir}/redisson-jcache.yaml">
+    <properties fallback="true"/>
+    <cachingProvider jCacheLibraryRef="jCacheVendorLib"/>
+</cacheManager>
+
+<cache id="io.openliberty.cache.authentication" name="io.openliberty.cache.authentication"
+    cacheManagerRef="CacheManager" />
+```
+
+For distributed session persistence:
+
+```xml
+<featureManager>
+    <feature>servlet-6.0</feature>
+    <feature>sessionCache-1.0</feature>
+</featureManager>
+
+<httpSessionCache cacheManagerRef="CacheManager"/>
+
+<cacheManager id="CacheManager" uri="file:${server.config.dir}/redisson-jcache.yaml">
+    <properties fallback="true"/>
+    <cachingProvider jCacheLibraryRef="jCacheVendorLib"/>
+</cacheManager>
+```
+
+---
+
+## Hibernate cache
+
+Redisson implements Hibernate 2nd-level cache backed by Redis or Valkey. All Hibernate cache strategies are supported: `READ_ONLY`, `NONSTRICT_READ_WRITE`, `READ_WRITE`, and `TRANSACTIONAL`.
+
+<Note>Compatible with Hibernate 4.x, 5.1.x, 5.2.x, 5.3.3+ through 5.6.x, and 6.0.2+ through 7.x.x.</Note>
+
+### Available factory implementations
+
+**Scripted eviction**
+
+| Class name | Local cache | Data partitioning | Ultra-fast read/write |
+|---|---|---|---|
+| `RedissonRegionFactory` (open-source) | No | No | No |
+| `RedissonRegionFactory` (PRO) | No | No | Yes |
+| `RedissonLocalCachedRegionFactory` (PRO) | Yes | No | Yes |
+| `RedissonClusteredRegionFactory` (PRO) | No | Yes | Yes |
+| `RedissonClusteredLocalCachedRegionFactory` (PRO) | Yes | Yes | Yes |
+
+**Advanced eviction (PRO)**
+
+| Class name | Local cache | Data partitioning | Ultra-fast read/write |
+|---|---|---|---|
+| `RedissonRegionV2Factory` | No | Yes | Yes |
+| `RedissonLocalCachedV2RegionFactory` | Yes | Yes | Yes |
+
+**Native eviction** (requires Valkey 9.0+ or Redis 7.4+)
+
+| Class name | Local cache | Data partitioning | Ultra-fast read/write |
+|---|---|---|---|
+| `RedissonRegionNativeFactory` (open-source) | No | No | No |
+| `RedissonRegionNativeFactory` (PRO) | No | No | Yes |
+| `RedissonLocalCachedNativeRegionFactory` (PRO) | Yes | No | Yes |
+| `RedissonClusteredNativeRegionFactory` (PRO) | No | Yes | Yes |
+| `RedissonClusteredLocalCachedNativeRegionFactory` (PRO) | Yes | Yes | Yes |
+
+### Setup
+
+<Steps>
+  <Step title="Add the dependency">
+    <CodeGroup>
+
+    ```xml Maven (Redisson PRO)
+    <dependency>
+        <groupId>pro.redisson</groupId>
+        <!-- for Hibernate v4.x -->
+        <!-- <artifactId>redisson-hibernate-4</artifactId> -->
+        <!-- for Hibernate v5.0.x - v5.1.x -->
+        <!-- <artifactId>redisson-hibernate-5</artifactId> -->
+        <!-- for Hibernate v5.2.x -->
+        <!-- <artifactId>redisson-hibernate-52</artifactId> -->
+        <!-- for Hibernate v5.3.3+ - v5.6.x -->
+        <!-- <artifactId>redisson-hibernate-53</artifactId> -->
+        <!-- for Hibernate v6.0.2+ - v6.x.x -->
+        <!-- <artifactId>redisson-hibernate-6</artifactId> -->
+        <!-- for Hibernate v7.x.x -->
+        <artifactId>redisson-hibernate-7</artifactId>
+        <version>3.45.0</version>
+    </dependency>
+    ```
+
+    ```xml Maven (Community Edition)
+    <dependency>
+        <groupId>org.redisson</groupId>
+        <!-- for Hibernate v4.x -->
+        <!-- <artifactId>redisson-hibernate-4</artifactId> -->
+        <!-- for Hibernate v5.0.x - v5.1.x -->
+        <!-- <artifactId>redisson-hibernate-5</artifactId> -->
+        <!-- for Hibernate v5.2.x -->
+        <!-- <artifactId>redisson-hibernate-52</artifactId> -->
+        <!-- for Hibernate v5.3.3+ - v5.6.x -->
+        <!-- <artifactId>redisson-hibernate-53</artifactId> -->
+        <!-- for Hibernate v6.0.2+ - v6.x.x -->
+        <!-- <artifactId>redisson-hibernate-6</artifactId> -->
+        <!-- for Hibernate v7.x.x -->
+        <artifactId>redisson-hibernate-7</artifactId>
+        <version>3.45.0</version>
+    </dependency>
+    ```
+
+    ```groovy Gradle (Redisson PRO)
+    // for Hibernate v4.x:        compile 'pro.redisson:redisson-hibernate-4:3.45.0'
+    // for Hibernate v5.0-v5.1.x: compile 'pro.redisson:redisson-hibernate-5:3.45.0'
+    // for Hibernate v5.2.x:      compile 'pro.redisson:redisson-hibernate-52:3.45.0'
+    // for Hibernate v5.3.3-v5.6: compile 'pro.redisson:redisson-hibernate-53:3.45.0'
+    // for Hibernate v6.x:        compile 'pro.redisson:redisson-hibernate-6:3.45.0'
+    // for Hibernate v7.x:
+    compile 'pro.redisson:redisson-hibernate-7:3.45.0'
+    ```
+
+    ```groovy Gradle (Community Edition)
+    // for Hibernate v4.x:        compile 'org.redisson:redisson-hibernate-4:3.45.0'
+    // for Hibernate v5.0-v5.1.x: compile 'org.redisson:redisson-hibernate-5:3.45.0'
+    // for Hibernate v5.2.x:      compile 'org.redisson:redisson-hibernate-52:3.45.0'
+    // for Hibernate v5.3.3-v5.6: compile 'org.redisson:redisson-hibernate-53:3.45.0'
+    // for Hibernate v6.x:        compile 'org.redisson:redisson-hibernate-6:3.45.0'
+    // for Hibernate v7.x:
+    compile 'org.redisson:redisson-hibernate-7:3.45.0'
+    ```
+
+    </CodeGroup>
+  </Step>
+
+  <Step title="Configure Hibernate cache settings">
+    Add the following to your `hibernate.cfg.xml`:
+
+    ```xml
+    <!-- Enable 2nd level cache -->
+    <property name="hibernate.cache.use_second_level_cache" value="true" />
+    <property name="hibernate.cache.use_query_cache" value="true" />
+
+    <!-- Fall back to the database if Redis/Valkey is unavailable -->
+    <property name="hibernate.cache.redisson.fallback" value="true" />
+
+    <!-- Path to Redisson YAML config (filesystem or classpath) -->
+    <property name="hibernate.cache.redisson.config" value="/redisson.yaml" />
+
+    <!-- Choose a region factory class -->
+    <!-- Scripted eviction (open-source): -->
+    <property name="hibernate.cache.region.factory_class"
+              value="org.redisson.hibernate.RedissonRegionFactory" />
+
+    <!-- Native eviction: -->
+    <!-- <property name="hibernate.cache.region.factory_class"
+              value="org.redisson.hibernate.RedissonRegionNativeFactory" /> -->
+
+    <!-- PRO - local cache + scripted eviction: -->
+    <!-- <property name="hibernate.cache.region.factory_class"
+              value="org.redisson.hibernate.RedissonLocalCachedRegionFactory" /> -->
+    ```
+  </Step>
+</Steps>
+
+### Per-region cache settings
+
+Configure time-to-live, max size, and local cache behaviour per entity, collection, naturalid, query, or timestamp region. `REGION_NAME` is the value from the `@Cache` annotation or the fully qualified class name.
+
+```xml
+<!-- Entity region example -->
+<property name="hibernate.cache.redisson.entity.eviction.max_entries" value="10000" />
+<property name="hibernate.cache.redisson.entity.expiration.time_to_live" value="600000" />
+<property name="hibernate.cache.redisson.entity.expiration.max_idle_time" value="300000" />
+
+<!-- Local cache settings (only for local-cached factory variants) -->
+<property name="hibernate.cache.redisson.entity.localcache.max_idle_time" value="300000" />
+<property name="hibernate.cache.redisson.entity.localcache.time_to_live" value="300000" />
+<property name="hibernate.cache.redisson.entity.localcache.eviction_policy" value="LRU" />
+<property name="hibernate.cache.redisson.entity.localcache.sync_strategy" value="INVALIDATE" />
+<property name="hibernate.cache.redisson.entity.localcache.reconnection_strategy" value="CLEAR" />
+<property name="hibernate.cache.redisson.entity.localcache.size" value="5000" />
+```
+
+Region-specific configuration overrides the defaults:
+
+```xml
+<!-- Per-region override for "my_object" entity -->
+<property name="hibernate.cache.redisson.my_object.eviction.max_entries" value="10000" />
+<property name="hibernate.cache.redisson.my_object.expiration.time_to_live" value="600000" />
+<property name="hibernate.cache.redisson.my_object.expiration.max_idle_time" value="300000" />
+```
+
+Available per-region settings:
+
+| Property suffix | Description | Default |
+|---|---|---|
+| `.eviction.max_entries` | Max cache size; LRU eviction when exceeded. `0` = unbounded | `0` |
+| `.expiration.time_to_live` | Entry TTL in milliseconds. `0` = no expiration | `0` |
+| `.expiration.max_idle_time` | Entry max idle time in milliseconds. `0` = no expiration | `0` |
+| `.localcache.size` | Local cache max size. `0` = unbounded | `0` |
+| `.localcache.time_to_live` | Local cache entry TTL in milliseconds | `0` |
+| `.localcache.max_idle_time` | Local cache entry max idle time in milliseconds | `0` |
+| `.localcache.eviction_policy` | `LFU`, `LRU`, `SOFT`, `WEAK`, or `NONE` | `NONE` |
+| `.localcache.sync_strategy` | `INVALIDATE`, `UPDATE`, or `NONE` | `INVALIDATE` |
+| `.localcache.reconnection_strategy` | `CLEAR`, `LOAD`, or `NONE` | `NONE` |
+| `.localcache.cache_provider` | `REDISSON` or `CAFFEINE` | `REDISSON` |
+| `.localcache.store_mode` | `LOCALCACHE` or `LOCALCACHE_REDIS` | `LOCALCACHE` |
+
+---
+
+## MyBatis cache
+
+Redisson implements the MyBatis Cache interface backed by Redis or Valkey.
+
+<Note>Compatible with MyBatis 3.0.0+.</Note>
+
+### Setup
+
+<Steps>
+  <Step title="Add the dependency">
+    <CodeGroup>
+
+    ```xml Maven (Redisson PRO)
+    <dependency>
+         <groupId>pro.redisson</groupId>
+         <artifactId>redisson-mybatis</artifactId>
+         <version>3.45.0</version>
+    </dependency>
+    ```
+
+    ```xml Maven (Community Edition)
+    <dependency>
+         <groupId>org.redisson</groupId>
+         <artifactId>redisson-mybatis</artifactId>
+         <version>3.45.0</version>
+    </dependency>
+    ```
+
+    ```groovy Gradle (Redisson PRO)
+    compile 'pro.redisson:redisson-mybatis:3.45.0'
+    ```
+
+    ```groovy Gradle (Community Edition)
+    compile 'org.redisson:redisson-mybatis:3.45.0'
+    ```
+
+    </CodeGroup>
+  </Step>
+
+  <Step title="Configure the cache in your MyBatis mapper XML">
+    ```xml
+    <!-- Standard scripted eviction (open-source) -->
+    <cache type="org.redisson.mybatis.RedissonCache">
+      <property name="timeToLive" value="200000"/>
+      <property name="maxIdleTime" value="100000"/>
+      <property name="maxSize" value="100000"/>
+      <property name="redissonConfig" value="redisson.yaml"/>
+    </cache>
+
+    <!-- Native eviction (requires Redis 7.4+ or Valkey 9.0+) -->
+    <!--
+    <cache type="org.redisson.mybatis.RedissonCacheNative">
+      <property name="timeToLive" value="200000"/>
+      <property name="redissonConfig" value="redisson.yaml"/>
+    </cache>
+    -->
+
+    <!-- PRO: local cache + scripted eviction -->
+    <!--
+    <cache type="org.redisson.mybatis.RedissonLocalCachedCache">
+      <property name="timeToLive" value="200000"/>
+      <property name="maxIdleTime" value="100000"/>
+      <property name="maxSize" value="100000"/>
+      <property name="localCacheEvictionPolicy" value="LRU"/>
+      <property name="localCacheSize" value="1000"/>
+      <property name="localCacheTimeToLive" value="2000000"/>
+      <property name="localCacheMaxIdleTime" value="1000000"/>
+      <property name="localCacheSyncStrategy" value="INVALIDATE"/>
+      <property name="redissonConfig" value="redisson.yaml"/>
+    </cache>
+    -->
+    ```
+  </Step>
+</Steps>
+
+### Cache configuration properties
+
+| Property | Description |
+|---|---|
+| `timeToLive` | Time to live per cache entry (milliseconds) |
+| `maxIdleTime` | Max idle time per cache entry (milliseconds) |
+| `maxSize` | Max number of entries stored in Redis |
+| `redissonConfig` | Path to the Redisson YAML config file |
+| `localCacheProvider` | Local cache store: `REDISSON` or `CAFFEINE` |
+| `localCacheEvictionPolicy` | `LFU`, `LRU`, `SOFT`, `WEAK`, or `NONE` |
+| `localCacheSize` | Local cache size; `0` = unbounded |
+| `localCacheTimeToLive` | Local cache entry TTL in milliseconds |
+| `localCacheMaxIdleTime` | Local cache entry max idle time in milliseconds |
+| `localCacheSyncStrategy` | `INVALIDATE`, `UPDATE`, or `NONE` |
+
+### Available implementation classes
+
+| Class name | Local cache | Data partitioning | Ultra-fast read/write |
+|---|---|---|---|
+| `RedissonCache` (open-source) | No | No | No |
+| `RedissonCache` (PRO) | No | No | Yes |
+| `RedissonLocalCachedCache` (PRO) | Yes | No | Yes |
+| `RedissonClusteredCache` (PRO) | No | Yes | Yes |
+| `RedissonClusteredLocalCachedCache` (PRO) | Yes | Yes | Yes |
+| `RedissonCacheV2` (PRO, advanced eviction) | No | Yes | Yes |
+| `RedissonLocalCachedCacheV2` (PRO, advanced eviction) | Yes | Yes | Yes |
+| `RedissonCacheNative` (open-source, native eviction) | No | No | No |
+| `RedissonCacheNative` (PRO, native eviction) | No | No | Yes |
+| `RedissonLocalCachedCacheNative` (PRO, native eviction) | Yes | No | Yes |
+| `RedissonClusteredCacheNative` (PRO, native eviction) | No | Yes | Yes |
+| `RedissonClusteredLocalCachedCacheNative` (PRO, native eviction) | Yes | Yes | Yes |
+
+---
+
+## Quarkus Cache
+
+Redisson implements the Quarkus Cache extension using Redis or Valkey as the cache backend.
+
+### Setup
+
+<Steps>
+  <Step title="Add the dependency">
+    <CodeGroup>
+
+    ```xml Maven (Redisson PRO)
+    <dependency>
+        <groupId>pro.redisson</groupId>
+        <!-- for Quarkus v3.x.x -->
+        <artifactId>redisson-quarkus-30-cache</artifactId>
+        <version>3.45.0</version>
+    </dependency>
+    ```
+
+    ```xml Maven (Community Edition)
+    <dependency>
+        <groupId>org.redisson</groupId>
+        <!-- for Quarkus v3.x.x -->
+        <artifactId>redisson-quarkus-30-cache</artifactId>
+        <version>3.45.0</version>
+    </dependency>
+    ```
+
+    ```groovy Gradle (Redisson PRO)
+    // for Quarkus v3.x.x
+    compile 'pro.redisson:redisson-quarkus-30-cache:3.45.0'
+    ```
+
+    ```groovy Gradle (Community Edition)
+    // for Quarkus v3.x.x
+    compile 'org.redisson:redisson-quarkus-30-cache:3.45.0'
+    ```
+
+    </CodeGroup>
+  </Step>
+
+  <Step title="Configure in application.properties">
+    ```properties
+    quarkus.cache.type=redisson
+    quarkus.cache.redisson.implementation=standard
+
+    # Default configuration for all caches
+    quarkus.cache.redisson.max-size=10000
+    quarkus.cache.redisson.expire-after-write=5s
+    quarkus.cache.redisson.expire-after-access=1s
+
+    # Per-cache configuration
+    quarkus.cache.redisson.sampleCache.max-size=1000
+    quarkus.cache.redisson.sampleCache.expire-after-write=100s
+    quarkus.cache.redisson.sampleCache.expire-after-access=10s
+    ```
+
+    For local cache implementations:
+
+    ```properties
+    quarkus.cache.type=redisson
+    quarkus.cache.redisson.implementation=localcache
+
+    quarkus.cache.redisson.max-size=1000
+    quarkus.cache.redisson.expire-after-write=5s
+    quarkus.cache.redisson.expire-after-access=1s
+    quarkus.cache.redisson.cache-size=100
+    quarkus.cache.redisson.eviction-policy=LFU
+    quarkus.cache.redisson.time-to-live=10s
+    quarkus.cache.redisson.max-idle=5s
+    ```
+  </Step>
+
+  <Step title="Use caching annotations">
+    ```java
+    @ApplicationScoped
+    public class WeatherService {
+
+        @CacheResult(cacheName = "weather")
+        public WeatherData getWeather(String city) {
+            // fetched from source on cache miss
+            return weatherApi.fetch(city);
+        }
+
+        @CacheInvalidate(cacheName = "weather")
+        public void invalidate(String city) {}
+
+        @CacheInvalidateAll(cacheName = "weather")
+        public void invalidateAll() {}
+
+    }
+    ```
+  </Step>
+</Steps>
+
+### `implementation` setting values
+
+| Value | Description |
+|---|---|
+| `standard` | Scripted eviction (open-source and PRO) |
+| `v2` | Data partitioning + advanced eviction (PRO) |
+| `native` | Native eviction (open-source and PRO) |
+| `localcache` | Local cache + scripted eviction (PRO) |
+| `localcache_v2` | Local cache + data partitioning + advanced eviction (PRO) |
+| `localcache_native` | Local cache + native eviction (PRO) |
+| `clustered` | Data partitioning + scripted eviction (PRO) |
+| `clustered_native` | Data partitioning + native eviction (PRO) |
+| `clustered_localcache` | Data partitioning + local cache + scripted eviction (PRO) |
+| `clustered_localcache_native` | Data partitioning + local cache + native eviction (PRO) |
+
+---
+
+## Micronaut Cache
+
+Redisson provides a Micronaut Cache implementation backed by Redis or Valkey.
+
+### Setup
+
+<Steps>
+  <Step title="Add the dependency">
+    The Micronaut Cache implementation is included in the `redisson-micronaut` dependency. See the [Micronaut integration](/integrations/microservices#micronaut) page for dependency setup.
+  </Step>
+
+  <Step title="Configure caches in application.yml">
+    <Tabs>
+      <Tab title="Scripted eviction">
+        ```yaml
+        redisson:
+          single-server-config:
+            address: "redis://127.0.0.1:6379"
+          threads: 16
+          netty-threads: 32
+          caches:
+            my-cache1:
+              expire-after-write: 10s
+              expire-after-access: 3s
+              max-size: 1000
+              codec: org.redisson.codec.Kryo5Codec
+            my-cache2:
+              expire-after-write: 200s
+              expire-after-access: 30s
+        ```
+      </Tab>
+      <Tab title="Local cache + scripted eviction (PRO)">
+        ```yaml
+        redisson:
+          single-server-config:
+            address: "redis://127.0.0.1:6379"
+          local-caches:
+            my-cache1:
+              expire-after-write: 10s
+              expire-after-access: 3s
+              max-size: 1000
+              eviction-policy: LFU
+              cache-size: 5000
+              time-to-live: 1s
+              max-idle: 1s
+        ```
+      </Tab>
+      <Tab title="Data partitioning + scripted eviction (PRO)">
+        ```yaml
+        redisson:
+          single-server-config:
+            address: "redis://127.0.0.1:6379"
+          clustered-caches:
+            my-cache1:
+              expire-after-write: 10s
+              expire-after-access: 3s
+              max-size: 1000
+        ```
+      </Tab>
+      <Tab title="Native eviction">
+        ```yaml
+        redisson:
+          single-server-config:
+            address: "redis://127.0.0.1:6379"
+          caches-native:
+            my-cache1:
+              expire-after-write: 10s
+              expire-after-access: 3s
+              max-size: 1000
+        ```
+      </Tab>
+    </Tabs>
+  </Step>
+
+  <Step title="Use caching annotations">
+    ```java
+    @Singleton
+    public class NewsService {
+
+        @Cacheable("news")
+        public List<News> getNews(String category) {
+            return newsRepository.findByCategory(category);
+        }
+
+        @CachePut("news")
+        public List<News> refreshNews(String category) {
+            return newsRepository.findByCategory(category);
+        }
+
+        @CacheInvalidate("news")
+        public void invalidate(String category) {}
+
+    }
+    ```
+  </Step>
+</Steps>
+
+### Configuration prefix reference
+
+| Setting prefix | Description |
+|---|---|
+| `redisson.caches.*` | Standard scripted eviction |
+| `redisson.caches-native.*` | Native eviction |
+| `redisson.caches-v2.*` | Data partitioning + advanced eviction (PRO) |
+| `redisson.local-caches.*` | Local cache + scripted eviction (PRO) |
+| `redisson.local-caches-native.*` | Local cache + native eviction (PRO) |
+| `redisson.local-caches-v2.*` | Local cache + data partitioning + advanced eviction (PRO) |
+| `redisson.clustered-caches.*` | Data partitioning + scripted eviction (PRO) |
+| `redisson.clustered-caches-native.*` | Data partitioning + native eviction (PRO) |
+| `redisson.clustered-local-caches.*` | Local cache + data partitioning + scripted eviction (PRO) |
+| `redisson.clustered-local-caches-native.*` | Local cache + data partitioning + native eviction (PRO) |

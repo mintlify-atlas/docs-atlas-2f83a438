@@ -1,0 +1,519 @@
+---
+title: Observability
+description: Redisson PRO integrates with Micrometer for metrics and Micrometer Tracing for distributed traces, giving you visibility into connection pools, operation latency, cache behavior, and more.
+---
+
+<Note>
+  Metrics and tracing features are available in [Redisson PRO](https://redisson.pro/feature-comparison.html) only.
+</Note>
+
+## Metrics
+
+Redisson integrates with [Micrometer](https://micrometer.io/) and can publish metrics to any monitoring system Micrometer supports. You configure a `MeterRegistryProvider` on the `Config` object; Redisson takes care of registering and updating all gauges, counters, and histograms automatically.
+
+### Monitoring system integrations
+
+<AccordionGroup>
+  <Accordion title="AppOptics">
+    **Dependency:** `io.micrometer:micrometer-registry-appoptics`
+
+    **Class:** `org.redisson.config.metrics.AppOpticsMeterRegistryProvider`
+
+    | Parameter | Description |
+    |-----------|-------------|
+    | `uri` | AppOptics host URI |
+    | `hostTag` | Tag mapped to the host |
+    | `apiToken` | AppOptics API token |
+    | `numThreads` | Scheduler threads (default: `2`) |
+    | `step` | Update interval in ISO-8601 format (default: `PT1M`) |
+    | `batchSize` | Measurements per request (default: `500`) |
+  </Accordion>
+
+  <Accordion title="Atlas">
+    **Dependency:** `io.micrometer:micrometer-registry-atlas`
+
+    **Class:** `org.redisson.config.metrics.AtlasMeterRegistryProvider`
+
+    | Parameter | Description |
+    |-----------|-------------|
+    | `uri` | Atlas host URI |
+    | `configUri` | Atlas LWC endpoint for subscriptions |
+    | `evalUri` | Atlas LWC endpoint for evaluation |
+    | `numThreads` | Scheduler threads (default: `4`) |
+    | `step` | Update interval in ISO-8601 format (default: `PT1M`) |
+    | `batchSize` | Measurements per request (default: `10000`) |
+  </Accordion>
+
+  <Accordion title="Azure Monitor">
+    **Dependency:** `io.micrometer:micrometer-registry-azure-monitor`
+
+    **Class:** `org.redisson.config.metrics.AzureMonitorMeterRegistryProvider`
+
+    | Parameter | Description |
+    |-----------|-------------|
+    | `instrumentationKey` | Azure instrumentation key |
+    | `numThreads` | Scheduler threads (default: `2`) |
+    | `step` | Update interval in ISO-8601 format (default: `PT1M`) |
+    | `batchSize` | Measurements per request (default: `500`) |
+  </Accordion>
+
+  <Accordion title="Amazon CloudWatch">
+    **Dependency:** `io.micrometer:micrometer-registry-cloudwatch`
+
+    **Class:** `org.redisson.config.metrics.CloudWatchMeterRegistryProvider`
+
+    | Parameter | Description |
+    |-----------|-------------|
+    | `accessKey` | AWS access key |
+    | `secretKey` | AWS secret access key |
+    | `namespace` | CloudWatch namespace |
+    | `numThreads` | Scheduler threads (default: `2`) |
+    | `step` | Update interval in ISO-8601 format (default: `PT1M`) |
+    | `batchSize` | Measurements per request (default: `500`) |
+  </Accordion>
+
+  <Accordion title="Datadog">
+    **Dependency:** `io.micrometer:micrometer-registry-datadog`
+
+    **Class:** `org.redisson.config.metrics.DatadogMeterRegistryProvider`
+
+    | Parameter | Description |
+    |-----------|-------------|
+    | `uri` | Datadog host URI |
+    | `hostTag` | Tag mapped to the host |
+    | `apiKey` | Datadog API key |
+    | `numThreads` | Scheduler threads (default: `2`) |
+    | `step` | Update interval in ISO-8601 format (default: `PT1M`) |
+    | `batchSize` | Measurements per request (default: `500`) |
+  </Accordion>
+
+  <Accordion title="Dynatrace">
+    **Class:** `org.redisson.config.metrics.DynatraceMeterRegistryProvider`
+
+    | Parameter | Description |
+    |-----------|-------------|
+    | `uri` | Dynatrace host URI |
+    | `apiToken` | Dynatrace API token |
+    | `deviceId` | Device identifier |
+    | `numThreads` | Scheduler threads (default: `2`) |
+    | `step` | Update interval in ISO-8601 format (default: `PT1M`) |
+    | `batchSize` | Measurements per request (default: `500`) |
+  </Accordion>
+
+  <Accordion title="Elastic">
+    **Dependency:** `io.micrometer:micrometer-registry-elastic`
+
+    **Class:** `org.redisson.config.metrics.ElasticMeterRegistryProvider`
+
+    | Parameter | Description |
+    |-----------|-------------|
+    | `host` | Elasticsearch host URI |
+    | `userName` | Username |
+    | `password` | Password |
+    | `numThreads` | Scheduler threads (default: `2`) |
+    | `step` | Update interval in ISO-8601 format (default: `PT1M`) |
+    | `batchSize` | Measurements per request (default: `500`) |
+  </Accordion>
+
+  <Accordion title="Graphite">
+    **Dependency:** `io.micrometer:micrometer-registry-graphite`
+
+    **Class:** `org.redisson.config.metrics.GraphiteMeterRegistryProvider`
+
+    | Parameter | Description |
+    |-----------|-------------|
+    | `host` | Graphite host address |
+    | `port` | Graphite port |
+  </Accordion>
+
+  <Accordion title="InfluxDB">
+    **Dependency:** `io.micrometer:micrometer-registry-influx`
+
+    **Class:** `org.redisson.config.metrics.InfluxMeterRegistryProvider`
+
+    | Parameter | Description |
+    |-----------|-------------|
+    | `uri` | InfluxDB host URI |
+    | `db` | Database name |
+    | `userName` | Username |
+    | `password` | Password |
+    | `numThreads` | Scheduler threads (default: `2`) |
+    | `step` | Update interval in ISO-8601 format (default: `PT1M`) |
+    | `batchSize` | Measurements per request (default: `500`) |
+  </Accordion>
+
+  <Accordion title="JMX">
+    **Dependency:** `io.micrometer:micrometer-registry-jmx`
+
+    **Class:** `org.redisson.config.metrics.JmxMeterRegistryProvider`
+
+    | Parameter | Description |
+    |-----------|-------------|
+    | `domain` | JMX domain name |
+    | `sharedRegistryName` | Name used to store instance in `SharedMetricRegistries` |
+  </Accordion>
+
+  <Accordion title="New Relic">
+    **Dependency:** `io.micrometer:micrometer-registry-new-relic`
+
+    **Class:** `org.redisson.config.metrics.NewRelicMeterRegistryProvider`
+
+    | Parameter | Description |
+    |-----------|-------------|
+    | `uri` | New Relic host URI |
+    | `apiKey` | New Relic API key |
+    | `accountId` | Account identifier |
+    | `numThreads` | Scheduler threads (default: `2`) |
+    | `step` | Update interval in ISO-8601 format (default: `PT1M`) |
+    | `batchSize` | Measurements per request (default: `500`) |
+  </Accordion>
+
+  <Accordion title="Prometheus">
+    **Dependency:** `io.micrometer:micrometer-registry-prometheus`
+
+    **Class:** `org.redisson.config.metrics.MeterRegistryWrapper`
+
+    | Parameter | Description |
+    |-----------|-------------|
+    | `registry` | An existing `PrometheusMeterRegistry` instance |
+  </Accordion>
+
+  <Accordion title="SignalFx">
+    **Dependency:** `io.micrometer:micrometer-registry-signalfx`
+
+    **Class:** `org.redisson.config.metrics.SingnalFxMeterRegistryProvider`
+
+    | Parameter | Description |
+    |-----------|-------------|
+    | `apiHost` | SignalFx host URI |
+    | `accessToken` | Access token |
+    | `source` | Application instance identifier |
+    | `numThreads` | Scheduler threads (default: `2`) |
+    | `step` | Update interval in ISO-8601 format (default: `PT10S`) |
+    | `batchSize` | Measurements per request (default: `500`) |
+  </Accordion>
+
+  <Accordion title="Stackdriver">
+    **Dependency:** `io.micrometer:micrometer-registry-stackdriver`
+
+    **Class:** `org.redisson.config.metrics.StackdriverMeterRegistryProvider`
+
+    | Parameter | Description |
+    |-----------|-------------|
+    | `projectId` | GCP project identifier |
+    | `numThreads` | Scheduler threads (default: `2`) |
+    | `step` | Update interval in ISO-8601 format (default: `PT1M`) |
+    | `batchSize` | Measurements per request (default: `500`) |
+  </Accordion>
+
+  <Accordion title="StatsD">
+    **Dependency:** `io.micrometer:micrometer-registry-statsd`
+
+    **Class:** `org.redisson.config.metrics.StatsdMeterRegistryProvider`
+
+    | Parameter | Description |
+    |-----------|-------------|
+    | `host` | StatsD host address |
+    | `port` | StatsD port |
+    | `flavor` | Metrics format: `ETSY`, `DATADOG`, `TELEGRAF`, or `SYSDIG` |
+  </Accordion>
+
+  <Accordion title="Wavefront">
+    **Dependency:** `io.micrometer:micrometer-registry-wavefront`
+
+    **Class:** `org.redisson.config.metrics.WavefrontMeterRegistryProvider`
+
+    | Parameter | Description |
+    |-----------|-------------|
+    | `uri` | Wavefront host URI |
+    | `source` | Application instance identifier |
+    | `apiToken` | API token |
+    | `numThreads` | Scheduler threads (default: `2`) |
+    | `step` | Update interval in ISO-8601 format (default: `PT1M`) |
+    | `batchSize` | Measurements per request (default: `500`) |
+  </Accordion>
+
+  <Accordion title="Dropwizard">
+    **Class:** `org.redisson.config.metrics.DropwizardMeterRegistryProvider`
+
+    | Parameter | Description |
+    |-----------|-------------|
+    | `sharedRegistryName` | Name used to store instance in `SharedMetricRegistries` |
+    | `nameMapper` | Custom `io.micrometer.core.instrument.util.HierarchicalNameMapper` implementation |
+  </Accordion>
+</AccordionGroup>
+
+### Configuration examples
+
+<Tabs>
+  <Tab title="Java">
+    **JMX:**
+    ```java
+    Config config = new Config();
+    // ... connection settings ...
+
+    JmxMeterRegistryProvider provider = new JmxMeterRegistryProvider();
+    provider.setDomain("appStats");
+    config.setMeterRegistryProvider(provider);
+    ```
+
+    **Prometheus:**
+    ```java
+    Config config = new Config();
+    // ... connection settings ...
+
+    PrometheusMeterRegistry registry = new PrometheusMeterRegistry(PrometheusConfig.DEFAULT);
+    config.setMeterRegistryProvider(new MeterRegistryWrapper(registry));
+    ```
+
+    **Dynatrace:**
+    ```java
+    Config config = new Config();
+    // ... connection settings ...
+
+    DynatraceMeterRegistryProvider provider = new DynatraceMeterRegistryProvider();
+    provider.setApiToken("Hg3M0iadsQC2Pcjk6QIW0g");
+    provider.setUri("https://qtd9012301.live.dynatrace.com/");
+    provider.setDeviceId("myHost");
+    config.setMeterRegistryProvider(provider);
+    ```
+
+    **InfluxDB:**
+    ```java
+    Config config = new Config();
+    // ... connection settings ...
+
+    InfluxMeterRegistryProvider provider = new InfluxMeterRegistryProvider();
+    provider.setUri("http://localhost:8086/");
+    provider.setDb("myinfluxdb");
+    provider.setUserName("admin");
+    provider.setPassword("admin");
+    config.setMeterRegistryProvider(provider);
+    ```
+  </Tab>
+  <Tab title="YAML">
+    Append the `meterRegistryProvider` block to your existing Redisson YAML configuration.
+
+    **JMX:**
+    ```yaml
+    meterRegistryProvider: !<org.redisson.config.metrics.JmxMeterRegistryProvider>
+      domain: "appStats"
+    ```
+
+    **Dynatrace:**
+    ```yaml
+    meterRegistryProvider: !<org.redisson.config.metrics.DynatraceMeterRegistryProvider>
+      apiToken: "Hg3M0iadsQC2Pcjk6QIW0g"
+      uri: "https://qtd9012301.live.dynatrace.com"
+      deviceId: "myHost"
+    ```
+
+    **InfluxDB:**
+    ```yaml
+    meterRegistryProvider: !<org.redisson.config.metrics.InfluxMeterRegistryProvider>
+      uri: "http://localhost:8086/"
+      db: "myinfluxdb"
+      userName: "admin"
+      password: "admin"
+    ```
+  </Tab>
+</Tabs>
+
+### Available metrics
+
+#### Global configuration metrics
+
+| Metric | Type | Description |
+|--------|------|-------------|
+| `redisson.license.expiration-year` | Gauge | License expiration year |
+| `redisson.license.expiration-month` | Gauge | License expiration month |
+| `redisson.license.expiration-day` | Gauge | License expiration day |
+| `redisson.license.active-instances` | Gauge | Number of active Redisson PRO instances |
+| `redisson.executor-pool-size` | Gauge | Executor thread pool size |
+| `redisson.netty-pool-size` | Gauge | Netty thread pool size |
+| `redisson.netty-tasks-pending` | Gauge | Pending tasks in the Netty event executor |
+
+#### Per-node metrics
+
+Base name: `redisson.redis.<host>:<port>`
+
+| Metric | Type | Description |
+|--------|------|-------------|
+| `status` | Gauge | Node status: `1` = connected, `-1` = disconnected |
+| `type` | Gauge | Node type: `1` = MASTER, `2` = SLAVE, `3` = SENTINEL |
+| `total-response-bytes` | Meter | Total bytes received from the node |
+| `response-bytes` | Histogram | Bytes received per response |
+| `total-request-bytes` | Meter | Total bytes sent to the node |
+| `request-bytes` | Histogram | Bytes sent per request |
+| `connections.active` | Counter | Busy connections in the pool |
+| `connections.free` | Counter | Free connections in the pool |
+| `connections.max-pool-size` | Counter | Maximum connection pool size |
+| `connections.reconnected` | Counter | Number of reconnection events |
+| `connections.total` | Counter | Total connections in the pool |
+| `publish-subscribe-connections.active` | Counter | Active pub/sub connections |
+| `publish-subscribe-connections.free` | Counter | Free pub/sub connections |
+| `publish-subscribe-connections.total` | Counter | Total pub/sub connections |
+| `operations.total` | Meter | Total operations executed |
+| `operations.total-failed` | Meter | Failed operations |
+| `operations.total-successful` | Meter | Successful operations |
+| `operations.latency` | Histogram | Operation latency in milliseconds |
+| `operations.retry-attempt` | Histogram | Number of retry attempts per operation |
+
+#### Per-object metrics
+
+<AccordionGroup>
+  <Accordion title="RMap / RMapCache / RMapCacheV2 / RMapCacheNative">
+    Base name: `redisson.map.<name>` (or `redisson.map-cache.<name>`, etc.)
+
+    | Metric | Type | Description |
+    |--------|------|-------------|
+    | `hits` | Meter | Get requests that found data |
+    | `misses` | Meter | Get requests that found no data |
+    | `puts` | Meter | Put operations |
+    | `removals` | Meter | Remove operations |
+  </Accordion>
+
+  <Accordion title="RLocalCachedMap / RLocalCachedMapCache">
+    Base name: `redisson.local-cached-map.<name>` (or `redisson.local-cached-map-cache.<name>`)
+
+    | Metric | Type | Description |
+    |--------|------|-------------|
+    | `hits` | Meter | Get requests that found data in Redis/Valkey |
+    | `misses` | Meter | Get requests that found no data in Redis/Valkey |
+    | `puts` | Meter | Put operations |
+    | `removals` | Meter | Remove operations |
+    | `local-cache.hits` | Meter | Get requests served from the local cache |
+    | `local-cache.misses` | Meter | Get requests that missed the local cache |
+    | `local-cache.evictions` | Meter | Entries evicted from the local cache |
+    | `local-cache.size` | Gauge | Current local cache entry count |
+  </Accordion>
+
+  <Accordion title="RTopic / RReliableTopic / RShardedTopic">
+    Base name: `redisson.topic.<name>` (or `redisson.reliable-topic.<name>`, etc.)
+
+    | Metric | Type | Description |
+    |--------|------|-------------|
+    | `messages-sent` | Meter | Messages published to the topic |
+    | `messages-received` | Meter | Messages received from the topic |
+  </Accordion>
+
+  <Accordion title="RBucket">
+    Base name: `redisson.bucket.<name>`
+
+    | Metric | Type | Description |
+    |--------|------|-------------|
+    | `gets` | Meter | Get operations |
+    | `sets` | Meter | Set operations |
+  </Accordion>
+
+  <Accordion title="RExecutorService">
+    Base name: `redisson.executor-service.<name>`
+
+    | Metric | Type | Description |
+    |--------|------|-------------|
+    | `tasks.submitted` | Meter | Tasks submitted |
+    | `tasks.executed` | Meter | Tasks executed |
+    | `workers.active` | Gauge | Busy workers |
+    | `workers.free` | Gauge | Free workers |
+    | `workers.total` | Gauge | Total workers |
+    | `workers.tasks-executed.total` | Meter | Total tasks executed by workers |
+    | `workers.tasks-executed.total-failed` | Meter | Tasks that failed during execution |
+    | `workers.tasks-executed.total-successful` | Meter | Tasks that completed successfully |
+  </Accordion>
+
+  <Accordion title="RRemoteService">
+    Base name: `redisson.remote-service.<name>`
+
+    | Metric | Type | Description |
+    |--------|------|-------------|
+    | `invocations.total` | Meter | Total remote invocations |
+    | `invocations.total-failed` | Meter | Failed remote invocations |
+    | `invocations.total-successful` | Meter | Successful remote invocations |
+  </Accordion>
+
+  <Accordion title="JCache">
+    Base name: `redisson.JCache.<name>`
+
+    | Metric | Type | Description |
+    |--------|------|-------------|
+    | `cache.evictions` | Meter | Evictions |
+    | `cache.puts` | Meter | Put operations |
+    | `hit.cache.gets` | Meter | Cache hits |
+    | `miss.cache.gets` | Meter | Cache misses |
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## Tracing
+
+Redisson integrates with [Micrometer Observation API](https://docs.micrometer.io/micrometer/reference/observation.html) and [Micrometer Tracing](https://docs.micrometer.io/tracing/reference/) to produce distributed traces for every Redisson method invocation.
+
+Each trace span includes:
+
+| Attribute | Description |
+|-----------|-------------|
+| `invocation` | Redisson method name and arguments (arguments included only when `includeArgs` is `true`) |
+| `object_name` | Name of the Redisson object (e.g., the map or bucket name) |
+| `address` | Redis/Valkey server address |
+| `username` | Username used to connect to the server |
+
+### OpenZipkin Brave
+
+```java
+OkHttpSender sender = OkHttpSender.create("http://localhost:9411/api/v2/spans");
+AsyncZipkinSpanHandler zipkinSpanHandler = AsyncZipkinSpanHandler.create(sender);
+StrictCurrentTraceContext braveCurrentTraceContext = StrictCurrentTraceContext.create();
+
+Tracing tracing = Tracing.newBuilder()
+        .localServiceName("my-service")
+        .currentTraceContext(braveCurrentTraceContext)
+        .sampler(Sampler.ALWAYS_SAMPLE)
+        .addSpanHandler(zipkinSpanHandler)
+        .build();
+
+Config config = new Config();
+// ... connection settings ...
+config.setTracingProvider(new BraveTracingProvider(tracing));
+```
+
+Required dependencies:
+- `io.zipkin.reporter2:zipkin-sender-okhttp3`
+- `io.zipkin.reporter2:zipkin-reporter-brave`
+
+### OpenTelemetry
+
+```java
+SpanExporter spanExporter = new ZipkinSpanExporterBuilder()
+        .setSender(URLConnectionSender.create("http://localhost:9411/api/v2/spans"))
+        .build();
+
+SdkTracerProvider sdkTracerProvider = SdkTracerProvider.builder()
+        .addSpanProcessor(BatchSpanProcessor.builder(spanExporter).build())
+        .build();
+
+OpenTelemetrySdk openTelemetrySdk = OpenTelemetrySdk.builder()
+        .setPropagators(ContextPropagators.create(B3Propagator.injectingSingleHeader()))
+        .setTracerProvider(sdkTracerProvider)
+        .build();
+
+io.opentelemetry.api.trace.Tracer otelTracer =
+        openTelemetrySdk.getTracerProvider().get("io.micrometer.micrometer-tracing");
+
+Config config = new Config();
+// ... connection settings ...
+config.setTracingProvider(new OtelTracingProvider(otelTracer, openTelemetrySdk.getPropagators()));
+```
+
+Required dependencies:
+- `io.opentelemetry:opentelemetry-exporter-zipkin`
+- `io.zipkin.reporter2:zipkin-sender-urlconnection`
+
+<Columns cols={2}>
+  <Card title="Fault tolerance" icon="shield" href="/advanced/fault-tolerance">
+    Retry and reconnection settings that affect operation latency metrics.
+  </Card>
+  <Card title="Client-side caching" icon="database" href="/advanced/client-side-caching">
+    Local cache hit and miss metrics for RLocalCachedMap.
+  </Card>
+</Columns>

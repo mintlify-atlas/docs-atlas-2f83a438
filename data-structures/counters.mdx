@@ -1,0 +1,254 @@
+---
+title: "Distributed Counters"
+description: "Redisson distributed counter types: AtomicLong, AtomicDouble, LongAdder, DoubleAdder, and RIdGenerator for high-throughput distributed counting and unique ID generation."
+---
+
+Redisson provides distributed counter implementations backed by Redis or Valkey. All objects are thread-safe and work across multiple JVMs and application instances.
+
+---
+
+## AtomicLong (RAtomicLong)
+
+[`RAtomicLong`](https://static.javadoc.io/org.redisson/redisson/latest/org/redisson/api/RAtomicLong.html) provides an API mirroring `java.util.concurrent.atomic.AtomicLong`. All operations — including compare-and-set — are executed atomically at the Redis/Valkey level.
+
+<Tabs>
+  <Tab title="Sync">
+    ```java
+    RAtomicLong atomicLong = redisson.getAtomicLong("myAtomicLong");
+
+    atomicLong.set(3);
+    long incremented = atomicLong.incrementAndGet();
+    long decremented = atomicLong.decrementAndGet();
+    long current = atomicLong.get();
+
+    // Add a delta and return the new value
+    long added = atomicLong.addAndGet(10);
+
+    // Compare and set
+    boolean updated = atomicLong.compareAndSet(3, 7);
+
+    // Get current value and set a new one
+    long prev = atomicLong.getAndSet(0);
+    ```
+  </Tab>
+  <Tab title="Async">
+    ```java
+    RAtomicLongAsync atomicLong = redisson.getAtomicLong("myAtomicLong");
+
+    RFuture<Void> setFuture = atomicLong.setAsync(3);
+    RFuture<Long> igFuture = atomicLong.incrementAndGetAsync();
+    RFuture<Long> getFuture = atomicLong.getAsync();
+    RFuture<Long> addFuture = atomicLong.addAndGetAsync(10);
+    RFuture<Boolean> casFuture = atomicLong.compareAndSetAsync(3, 7);
+    ```
+  </Tab>
+  <Tab title="Reactive">
+    ```java
+    RedissonReactiveClient redisson = redissonClient.reactive();
+    RAtomicLongReactive atomicLong = redisson.getAtomicLong("myAtomicLong");
+
+    Mono<Void> setMono = atomicLong.set(3);
+    Mono<Long> igMono = atomicLong.incrementAndGet();
+    Mono<Long> getMono = atomicLong.get();
+    Mono<Long> addMono = atomicLong.addAndGet(10);
+    Mono<Boolean> casMono = atomicLong.compareAndSet(3, 7);
+    ```
+  </Tab>
+  <Tab title="RxJava3">
+    ```java
+    RedissonRxClient redisson = redissonClient.rxJava();
+    RAtomicLongRx atomicLong = redisson.getAtomicLong("myAtomicLong");
+
+    Completable setRx = atomicLong.set(3);
+    Single<Long> igRx = atomicLong.incrementAndGet();
+    Single<Long> getRx = atomicLong.get();
+    Single<Long> addRx = atomicLong.addAndGet(10);
+    Single<Boolean> casRx = atomicLong.compareAndSet(3, 7);
+    ```
+  </Tab>
+</Tabs>
+
+<Note>
+  Each `RAtomicLong` operation is a single Redis command (`INCR`, `INCRBY`, `SET`, `GETSET`, etc.) and is therefore atomic. Use this for distributed rate tracking, sequence generation, or any counter that requires exact values.
+</Note>
+
+---
+
+## AtomicDouble (RAtomicDouble)
+
+[`RAtomicDouble`](https://static.javadoc.io/org.redisson/redisson/latest/org/redisson/api/RAtomicDouble.html) provides floating-point atomic operations backed by Redis. Supports `set`, `get`, `addAndGet`, `compareAndSet`, and all standard atomic patterns.
+
+<Tabs>
+  <Tab title="Sync">
+    ```java
+    RAtomicDouble atomicDouble = redisson.getAtomicDouble("myAtomicDouble");
+
+    atomicDouble.set(2.81);
+    double added = atomicDouble.addAndGet(4.11);
+    double current = atomicDouble.get();
+
+    // Compare and set
+    boolean updated = atomicDouble.compareAndSet(6.92, 10.0);
+
+    // Increment / decrement
+    double incremented = atomicDouble.incrementAndGet();
+    double decremented = atomicDouble.decrementAndGet();
+    ```
+  </Tab>
+  <Tab title="Async">
+    ```java
+    RAtomicDoubleAsync atomicDouble = redisson.getAtomicDouble("myAtomicDouble");
+
+    RFuture<Void> setFuture = atomicDouble.setAsync(2.81);
+    RFuture<Double> agFuture = atomicDouble.addAndGetAsync(4.11);
+    RFuture<Double> getFuture = atomicDouble.getAsync();
+    RFuture<Boolean> casFuture = atomicDouble.compareAndSetAsync(6.92, 10.0);
+    ```
+  </Tab>
+  <Tab title="Reactive">
+    ```java
+    RedissonReactiveClient redisson = redissonClient.reactive();
+    RAtomicDoubleReactive atomicDouble = redisson.getAtomicDouble("myAtomicDouble");
+
+    Mono<Void> setMono = atomicDouble.set(2.81);
+    Mono<Double> agMono = atomicDouble.addAndGet(4.11);
+    Mono<Double> getMono = atomicDouble.get();
+    Mono<Boolean> casMono = atomicDouble.compareAndSet(6.92, 10.0);
+    ```
+  </Tab>
+  <Tab title="RxJava3">
+    ```java
+    RedissonRxClient redisson = redissonClient.rxJava();
+    RAtomicDoubleRx atomicDouble = redisson.getAtomicDouble("myAtomicDouble");
+
+    Completable setRx = atomicDouble.set(2.81);
+    Single<Double> agRx = atomicDouble.addAndGet(4.11);
+    Single<Double> getRx = atomicDouble.get();
+    Single<Boolean> casRx = atomicDouble.compareAndSet(6.92, 10.0);
+    ```
+  </Tab>
+</Tabs>
+
+---
+
+## LongAdder (RLongAdder)
+
+[`RLongAdder`](https://static.javadoc.io/org.redisson/redisson/latest/org/redisson/api/RLongAdder.html) mirrors `java.util.concurrent.atomic.LongAdder`. It maintains an internal `LongAdder` on the client side and flushes to Redis, delivering up to **12,000× faster** throughput than `RAtomicLong` for increment/decrement-heavy workloads.
+
+<Tip>
+  `RLongAdder` is ideal for distributed metrics and counters where you need extremely high write throughput and read the sum infrequently. If you need exact real-time values or CAS operations, use `RAtomicLong` instead.
+</Tip>
+
+```java
+RLongAdder adder = redisson.getLongAdder("myLongAdder");
+
+adder.add(12);
+adder.increment();
+adder.decrement();
+
+long total = adder.sum();
+
+// Destroy when no longer needed (not required on shutdown)
+adder.destroy();
+```
+
+---
+
+## DoubleAdder (RDoubleAdder)
+
+[`RDoubleAdder`](https://static.javadoc.io/org.redisson/redisson/latest/org/redisson/api/RDoubleAdder.html) mirrors `java.util.concurrent.atomic.DoubleAdder`. Like `RLongAdder`, it maintains a client-side adder and provides up to **12,000× faster** throughput than `RAtomicDouble` for write-heavy operations.
+
+<Tip>
+  Use `RDoubleAdder` for floating-point metrics, latency accumulators, or any scenario with high-frequency updates and infrequent reads.
+</Tip>
+
+```java
+RDoubleAdder adder = redisson.getDoubleAdder("myDoubleAdder");
+
+adder.add(12.5);
+adder.increment();
+adder.decrement();
+
+double total = adder.sum();
+
+// Destroy when no longer needed
+adder.destroy();
+```
+
+---
+
+## Id Generator (RIdGenerator)
+
+[`RIdGenerator`](https://static.javadoc.io/org.redisson/redisson/latest/org/redisson/api/RIdGenerator.html) generates unique `long` IDs in a distributed manner. At the first call, a batch of IDs is allocated from Redis and cached on the Java side. Subsequent calls return IDs from the local cache until it is exhausted, at which point a new batch is allocated. This approach is significantly faster than using `RAtomicLong.incrementAndGet()` for ID generation.
+
+<Note>
+  IDs are unique but **not monotonically increasing**. The allocation batch means IDs within a batch are sequential, but batches across JVM instances may be interleaved. Default allocation size is **5,000**; default start value is **0**.
+</Note>
+
+<Tabs>
+  <Tab title="Sync">
+    ```java
+    RIdGenerator generator = redisson.getIdGenerator("generator");
+
+    // Initialize with custom start value and allocation size
+    generator.tryInit(12, 20000);
+
+    long id = generator.nextId();
+    ```
+  </Tab>
+  <Tab title="Async">
+    ```java
+    RIdGeneratorAsync generator = redisson.getIdGenerator("generator");
+
+    RFuture<Boolean> initFuture = generator.tryInitAsync(12, 20000);
+
+    RFuture<Long> idFuture = generator.nextIdAsync();
+    ```
+  </Tab>
+  <Tab title="Reactive">
+    ```java
+    RedissonReactiveClient redisson = redissonClient.reactive();
+    RIdGeneratorReactive generator = redisson.getIdGenerator("generator");
+
+    Mono<Boolean> initMono = generator.tryInit(12, 20000);
+    Mono<Long> idMono = generator.nextId();
+    ```
+  </Tab>
+  <Tab title="RxJava3">
+    ```java
+    RedissonRxClient redisson = redissonClient.rxJava();
+    RIdGeneratorRx generator = redisson.getIdGenerator("generator");
+
+    Single<Boolean> initRx = generator.tryInit(12, 20000);
+    Single<Long> idRx = generator.nextId();
+    ```
+  </Tab>
+</Tabs>
+
+---
+
+## Comparison
+
+| Type | Throughput | Exact real-time value | CAS support | Floating-point |
+|---|:---:|:---:|:---:|:---:|
+| `RAtomicLong` | Medium | ✔️ | ✔️ | ❌ |
+| `RAtomicDouble` | Medium | ✔️ | ✔️ | ✔️ |
+| `RLongAdder` | **Very high** | ❌ (eventual) | ❌ | ❌ |
+| `RDoubleAdder` | **Very high** | ❌ (eventual) | ❌ | ✔️ |
+| `RIdGenerator` | High (batched) | — | — | ❌ |
+
+---
+
+## Related Pages
+
+<CardGroup cols={2}>
+  <Card title="Objects" href="/data-structures/objects">
+    RBucket, RJsonBucket, RGeo, RBitSet, RBloomFilter, RHyperLogLog, RRateLimiter.
+  </Card>
+  <Card title="Collections" href="/data-structures/collections">
+    Map, Set, List, TimeSeries, VectorSet, and JSON Store.
+  </Card>
+  <Card title="Queues" href="/data-structures/queues">
+    FIFO, blocking, priority, stream, and reliable queue implementations.
+  </Card>
+</CardGroup>

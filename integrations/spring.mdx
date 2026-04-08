@@ -1,0 +1,892 @@
+---
+title: "Spring integrations"
+description: "Integrate Redisson with Spring Boot, Spring Data Redis, Spring Cache, Spring Session, Spring Transaction Manager, and Spring Cloud Stream."
+---
+
+## Spring Boot Starter
+
+Redisson provides a Spring Boot Starter that integrates with the Spring Boot auto-configuration mechanism and depends on the [Spring Data Redis](#spring-data-redis) module.
+
+<Note>Supports Spring Boot 1.3.x through 4.0.x.</Note>
+
+### Setup
+
+<Steps>
+  <Step title="Add the dependency">
+    <CodeGroup>
+
+    ```xml Maven (Redisson PRO)
+    <dependency>
+       <groupId>pro.redisson</groupId>
+       <artifactId>redisson-spring-boot-starter</artifactId>
+       <version>3.45.0</version>
+    </dependency>
+    ```
+
+    ```xml Maven (Community Edition)
+    <dependency>
+       <groupId>org.redisson</groupId>
+       <artifactId>redisson-spring-boot-starter</artifactId>
+       <version>3.45.0</version>
+    </dependency>
+    ```
+
+    ```groovy Gradle (Redisson PRO)
+    compile 'pro.redisson:redisson-spring-boot-starter:3.45.0'
+    ```
+
+    ```groovy Gradle (Community Edition)
+    compile 'org.redisson:redisson-spring-boot-starter:3.45.0'
+    ```
+
+    </CodeGroup>
+
+    The starter pulls in the `redisson-spring-data` module compatible with the latest Spring Boot version. To target an older Spring Boot version, downgrade the `redisson-spring-data` module:
+
+    | Module name | Spring Boot version |
+    |---|---|
+    | `redisson-spring-data-16` | 1.3.y |
+    | `redisson-spring-data-17` | 1.4.y |
+    | `redisson-spring-data-18` | 1.5.y |
+    | `redisson-spring-data-2x` | 2.x.y |
+    | `redisson-spring-data-3x` | 3.x.y |
+    | `redisson-spring-data-4x` | 4.x.y |
+
+    <CodeGroup>
+
+    ```groovy Gradle downgrade example
+    implementation ("org.redisson:redisson-spring-boot-starter:3.45.0") {
+       exclude group: 'org.redisson', module: 'redisson-spring-data-40'
+    }
+    implementation "org.redisson:redisson-spring-data-27:3.45.0"
+    ```
+
+    ```xml Maven downgrade example
+    <dependencies>
+        <dependency>
+            <groupId>org.redisson</groupId>
+            <artifactId>redisson-spring-boot-starter</artifactId>
+            <version>3.45.0</version>
+            <exclusions>
+                <exclusion>
+                    <groupId>org.redisson</groupId>
+                    <artifactId>redisson-spring-data-40</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+        <dependency>
+            <groupId>org.redisson</groupId>
+            <artifactId>redisson-spring-data-27</artifactId>
+            <version>3.45.0</version>
+        </dependency>
+    </dependencies>
+    ```
+
+    </CodeGroup>
+  </Step>
+
+  <Step title="Configure the connection">
+    Add settings to your `application.yml` file. You can use standard Spring Boot Redis settings or point to a Redisson YAML config file.
+
+    <Tabs>
+      <Tab title="Spring Boot 3.x+">
+        ```yaml
+        spring:
+          data:
+            redis:
+              database:
+              host:
+              port:
+              password:
+              ssl:
+              timeout:
+              connectTimeout:
+              clientName:
+              cluster:
+                nodes:
+              sentinel:
+                master:
+                nodes:
+        ```
+      </Tab>
+      <Tab title="Spring Boot up to 2.7.x">
+        ```yaml
+        spring:
+          redis:
+            database:
+            host:
+            port:
+            password:
+            ssl:
+            timeout:
+            connectTimeout:
+            clientName:
+            cluster:
+              nodes:
+            sentinel:
+              master:
+              nodes:
+        ```
+      </Tab>
+      <Tab title="Redisson config file">
+        ```yaml
+        spring:
+          redis:
+            redisson:
+              file: classpath:redisson.yaml
+        ```
+      </Tab>
+      <Tab title="Inline Redisson config">
+        ```yaml
+        spring:
+          redis:
+            redisson:
+              config: |
+                clusterServersConfig:
+                  idleConnectionTimeout: 10000
+                  connectTimeout: 10000
+                  timeout: 3000
+                  retryAttempts: 3
+                  retryInterval: 1500
+                  password: null
+                  nodeAddresses:
+                  - "redis://127.0.0.1:7004"
+                  - "redis://127.0.0.1:7001"
+                  - "redis://127.0.0.1:7000"
+                  scanInterval: 1000
+                threads: 16
+                nettyThreads: 32
+                codec: !<org.redisson.codec.Kryo5Codec> {}
+                transportMode: "NIO"
+        ```
+      </Tab>
+    </Tabs>
+  </Step>
+
+  <Step title="Use available Spring beans">
+    The following beans are registered automatically in the Spring context:
+
+    - `RedissonClient`
+    - `RedissonRxClient`
+    - `RedissonReactiveClient`
+    - `RedisTemplate`
+    - `ReactiveRedisTemplate`
+    - `ReactiveRedisOperations`
+  </Step>
+</Steps>
+
+### Disabling auto-configuration
+
+To disable Redisson in environments without Redis or Valkey:
+
+<Tabs>
+  <Tab title="Spring Boot 4.0+">
+    ```java
+    @SpringBootApplication
+    @EnableAutoConfiguration(exclude = {
+        RedissonAutoConfigurationV4.class})
+    public class Application {
+        public static void main(String[] args) {
+            SpringApplication.run(Application.class, args);
+        }
+    }
+    ```
+
+    Or in `application.yml`:
+
+    ```yaml
+    spring:
+      autoconfigure:
+        exclude:
+          - org.redisson.spring.starter.RedissonAutoConfigurationV4
+    ```
+  </Tab>
+  <Tab title="Spring Boot 2.7+">
+    ```java
+    @SpringBootApplication
+    @EnableAutoConfiguration(exclude = {
+        RedissonAutoConfigurationV2.class})
+    public class Application {
+        public static void main(String[] args) {
+            SpringApplication.run(Application.class, args);
+        }
+    }
+    ```
+
+    Or in `application.yml`:
+
+    ```yaml
+    spring:
+      autoconfigure:
+        exclude:
+          - org.redisson.spring.starter.RedissonAutoConfigurationV2
+    ```
+  </Tab>
+  <Tab title="Spring Boot up to 2.6">
+    ```java
+    @SpringBootApplication
+    @EnableAutoConfiguration(exclude = {
+        RedissonAutoConfiguration.class})
+    public class Application {
+        public static void main(String[] args) {
+            SpringApplication.run(Application.class, args);
+        }
+    }
+    ```
+
+    Or in `application.yml`:
+
+    ```yaml
+    spring:
+      autoconfigure:
+        exclude:
+          - org.redisson.spring.starter.RedissonAutoConfiguration
+    ```
+  </Tab>
+</Tabs>
+
+---
+
+## Spring Data Redis
+
+Redisson implements `RedisConnectionFactory` and `ReactiveRedisConnectionFactory` interfaces from Spring Data Redis, which enables the use of `RedisTemplate`, `ReactiveRedisTemplate`, and `ReactiveRedisOperations`.
+
+### Setup
+
+<Steps>
+  <Step title="Add the dependency">
+    <CodeGroup>
+
+    ```xml Maven (Redisson PRO)
+    <dependency>
+        <groupId>pro.redisson</groupId>
+        <!-- Choose the artifact matching your Spring Data Redis version -->
+        <!-- for Spring Data Redis v.1.6.x -->
+        <artifactId>redisson-spring-data-16</artifactId>
+        <!-- for Spring Data Redis v.2.7.x -->
+        <!-- <artifactId>redisson-spring-data-27</artifactId> -->
+        <!-- for Spring Data Redis v.3.5.x -->
+        <!-- <artifactId>redisson-spring-data-35</artifactId> -->
+        <!-- for Spring Data Redis v.4.0.x -->
+        <!-- <artifactId>redisson-spring-data-40</artifactId> -->
+        <version>3.45.0</version>
+    </dependency>
+    ```
+
+    ```xml Maven (Community Edition)
+    <dependency>
+        <groupId>org.redisson</groupId>
+        <!-- Choose the artifact matching your Spring Data Redis version -->
+        <!-- for Spring Data Redis v.1.6.x -->
+        <artifactId>redisson-spring-data-16</artifactId>
+        <!-- for Spring Data Redis v.2.7.x -->
+        <!-- <artifactId>redisson-spring-data-27</artifactId> -->
+        <!-- for Spring Data Redis v.3.5.x -->
+        <!-- <artifactId>redisson-spring-data-35</artifactId> -->
+        <!-- for Spring Data Redis v.4.0.x -->
+        <!-- <artifactId>redisson-spring-data-40</artifactId> -->
+        <version>3.45.0</version>
+    </dependency>
+    ```
+
+    ```groovy Gradle (Redisson PRO)
+    // for Spring Data Redis v.1.6.x
+    compile 'pro.redisson:redisson-spring-data-16:3.45.0'
+    // for Spring Data Redis v.2.7.x
+    // compile 'pro.redisson:redisson-spring-data-27:3.45.0'
+    // for Spring Data Redis v.3.5.x
+    // compile 'pro.redisson:redisson-spring-data-35:3.45.0'
+    // for Spring Data Redis v.4.0.x
+    // compile 'pro.redisson:redisson-spring-data-40:3.45.0'
+    ```
+
+    ```groovy Gradle (Community Edition)
+    // for Spring Data Redis v.1.6.x
+    compile 'org.redisson:redisson-spring-data-16:3.45.0'
+    // for Spring Data Redis v.2.7.x
+    // compile 'org.redisson:redisson-spring-data-27:3.45.0'
+    // for Spring Data Redis v.3.5.x
+    // compile 'org.redisson:redisson-spring-data-35:3.45.0'
+    // for Spring Data Redis v.4.0.x
+    // compile 'org.redisson:redisson-spring-data-40:3.45.0'
+    ```
+
+    </CodeGroup>
+
+    Available module artifacts by Spring Data Redis version:
+
+    | Artifact | Spring Data Redis version |
+    |---|---|
+    | `redisson-spring-data-16` | 1.6.x |
+    | `redisson-spring-data-17` | 1.7.x |
+    | `redisson-spring-data-18` | 1.8.x |
+    | `redisson-spring-data-20` through `redisson-spring-data-27` | 2.0.x through 2.7.x |
+    | `redisson-spring-data-30` through `redisson-spring-data-35` | 3.0.x through 3.5.x |
+    | `redisson-spring-data-40` | 4.0.x |
+  </Step>
+
+  <Step title="Register RedissonConnectionFactory">
+    ```java
+    @Configuration
+    public class RedissonSpringDataConfig {
+
+       @Bean
+       public RedissonConnectionFactory redissonConnectionFactory(RedissonClient redisson) {
+           return new RedissonConnectionFactory(redisson);
+       }
+
+       @Bean(destroyMethod = "shutdown")
+       public RedissonClient redisson(@Value("classpath:/redisson.yaml") Resource configFile) throws IOException {
+           Config config = Config.fromYAML(configFile.getInputStream());
+           return Redisson.create(config);
+       }
+
+    }
+    ```
+  </Step>
+</Steps>
+
+---
+
+## Spring Cache
+
+Redisson provides multiple Spring Cache manager implementations with support for local caching, data partitioning, and various eviction strategies.
+
+### Setup
+
+<Steps>
+  <Step title="Add the dependency">
+    <CodeGroup>
+
+    ```xml Maven (Redisson PRO)
+    <dependency>
+        <groupId>pro.redisson</groupId>
+        <artifactId>redisson-spring-cache</artifactId>
+        <version>3.45.0</version>
+    </dependency>
+    ```
+
+    ```xml Maven (Community Edition)
+    <dependency>
+        <groupId>org.redisson</groupId>
+        <artifactId>redisson-spring-cache</artifactId>
+        <version>3.45.0</version>
+    </dependency>
+    ```
+
+    ```groovy Gradle (Redisson PRO)
+    compile 'pro.redisson:redisson-spring-cache:3.45.0'
+    ```
+
+    ```groovy Gradle (Community Edition)
+    compile 'org.redisson:redisson-spring-cache:3.45.0'
+    ```
+
+    </CodeGroup>
+  </Step>
+
+  <Step title="Configure the cache manager">
+    Annotate your configuration class with `@EnableCaching` and define a `CacheManager` bean:
+
+    ```java
+    @Configuration
+    @ComponentScan
+    @EnableCaching
+    public class Application {
+
+        @Bean(destroyMethod = "shutdown")
+        RedissonClient redisson() throws IOException {
+            Config config = new Config();
+            config.useClusterServers()
+                  .addNodeAddress("redis://127.0.0.1:7004", "redis://127.0.0.1:7001");
+            return Redisson.create(config);
+        }
+
+        @Bean
+        CacheManager cacheManager(RedissonClient redissonClient) {
+            Map<String, CacheConfig> config = new HashMap<>();
+
+            // Cache with TTL = 24 min and maxIdleTime = 12 min
+            config.put("myCache", new CacheConfig(24 * 60 * 1000, 12 * 60 * 1000));
+
+            // Standard scripted eviction (open-source)
+            return new RedissonSpringCacheManager(redissonClient, config);
+
+            // PRO: data partitioning + advanced eviction
+            // return new RedissonSpringCacheV2Manager(redissonClient, config);
+
+            // PRO: local cache + scripted eviction
+            // return new RedissonSpringLocalCachedCacheManager(redissonClient, config);
+        }
+
+    }
+    ```
+
+    You can also load cache configuration from a YAML file:
+
+    ```java
+    @Bean
+    CacheManager cacheManager(RedissonClient redissonClient) throws IOException {
+        return new RedissonSpringCacheManager(redissonClient, "classpath:/cache-config.yaml");
+    }
+    ```
+  </Step>
+
+  <Step title="Define cache config in YAML">
+    ```yaml
+    ---
+    myCache:
+      ttl: 1440000
+      maxIdleTime: 720000
+      localCacheOptions:
+        invalidationPolicy: "ON_CHANGE"
+        evictionPolicy: "NONE"
+        cacheSize: 0
+        timeToLiveInMillis: 0
+        maxIdleInMillis: 0
+    ```
+
+    <Note>`localCacheOptions` is only available for local-cached manager variants such as `RedissonSpringLocalCachedCacheManager`.</Note>
+  </Step>
+
+  <Step title="Use caching annotations">
+    ```java
+    @Service
+    public class UserService {
+
+        @Cacheable("users")
+        public User findById(Long id) {
+            // loaded from DB on cache miss
+            return userRepository.findById(id);
+        }
+
+        @CachePut(value = "users", key = "#user.id")
+        public User save(User user) {
+            return userRepository.save(user);
+        }
+
+        @CacheEvict(value = "users", key = "#id")
+        public void delete(Long id) {
+            userRepository.deleteById(id);
+        }
+
+    }
+    ```
+  </Step>
+</Steps>
+
+### Available cache manager implementations
+
+| Class name | Local cache | Data partitioning | Ultra-fast read/write |
+|---|---|---|---|
+| `RedissonSpringCacheManager` (open-source) | No | No | No |
+| `RedissonSpringCacheManager` (PRO) | No | No | Yes |
+| `RedissonSpringLocalCachedCacheManager` (PRO) | Yes | No | Yes |
+| `RedissonClusteredSpringCacheManager` (PRO) | No | Yes | Yes |
+| `RedissonClusteredSpringLocalCachedCacheManager` (PRO) | Yes | Yes | Yes |
+| `RedissonSpringCacheV2Manager` (PRO) | No | Yes | Yes |
+| `RedissonSpringLocalCachedCacheV2Manager` (PRO) | Yes | Yes | Yes |
+| `RedissonSpringCacheNativeManager` (open-source) | No | No | No |
+| `RedissonSpringCacheNativeManager` (PRO) | No | No | Yes |
+
+<Note>Native eviction managers require Valkey 9.0+ or Redis 7.4+.</Note>
+
+---
+
+## Spring Session
+
+Redisson integrates with Spring Session by providing `RedissonConnectionFactory`, which implements both `RedisConnectionFactory` and `ReactiveRedisConnectionFactory`. This lets Spring Session use Redisson as the underlying client for session storage.
+
+<Note>The `notify-keyspace-events` setting on your Redis or Valkey server must contain `Exg` for Spring Session integration to work.</Note>
+
+### Setup
+
+<Steps>
+  <Step title="Add dependencies">
+    <CodeGroup>
+
+    ```xml Maven
+    <!-- Spring Session -->
+    <dependency>
+      <groupId>org.springframework.session</groupId>
+      <artifactId>spring-session-data-redis</artifactId>
+      <version>4.0.0</version>
+    </dependency>
+
+    <!-- Redisson Spring Data (Community Edition) -->
+    <dependency>
+       <groupId>org.redisson</groupId>
+       <artifactId>redisson-spring-data-40</artifactId>
+       <version>3.45.0</version>
+    </dependency>
+    ```
+
+    ```groovy Gradle
+    // Spring Session
+    compile 'org.springframework.session:spring-session-data-redis:4.0.0'
+
+    // Redisson Spring Data (Community Edition)
+    compile 'org.redisson:redisson-spring-data-40:3.45.0'
+    ```
+
+    </CodeGroup>
+  </Step>
+
+  <Step title="Configure Spring HTTP Session">
+    ```java
+    @Configuration
+    @EnableRedisHttpSession
+    public class SessionConfig extends AbstractHttpSessionApplicationInitializer {
+
+         @Bean
+         public RedissonConnectionFactory redissonConnectionFactory(RedissonClient redisson) {
+             return new RedissonConnectionFactory(redisson);
+         }
+
+         @Bean(destroyMethod = "shutdown")
+         public RedissonClient redisson(@Value("classpath:/redisson.yaml") Resource configFile) throws IOException {
+            Config config = Config.fromYAML(configFile.getInputStream());
+            return Redisson.create(config);
+         }
+
+    }
+    ```
+
+    For Spring WebFlux, use `@EnableRedisWebSession` and extend `AbstractReactiveWebInitializer`:
+
+    ```java
+    @Configuration
+    @EnableRedisWebSession
+    public class SessionConfig extends AbstractReactiveWebInitializer {
+
+         @Bean
+         public RedissonConnectionFactory redissonConnectionFactory(RedissonClient redisson) {
+             return new RedissonConnectionFactory(redisson);
+         }
+
+         @Bean(destroyMethod = "shutdown")
+         public RedissonClient redisson(@Value("classpath:/redisson.yaml") Resource configFile) throws IOException {
+            Config config = Config.fromYAML(configFile.getInputStream());
+            return Redisson.create(config);
+         }
+    }
+    ```
+  </Step>
+
+  <Step title="Spring Boot configuration (alternative)">
+    If you use the Spring Boot Starter, add the following to your `application.properties`:
+
+    ```properties
+    spring.session.store-type=redis
+    spring.redis.redisson.file=classpath:redisson.yaml
+    spring.session.timeout.seconds=900
+    ```
+  </Step>
+</Steps>
+
+### Local cache for sessions (Redisson PRO)
+
+Redisson PRO provides a local (near) cache for Spring Session that speeds up `request.getSession()` calls by caching the whole session locally. The cached copy is updated or removed via pub/sub notifications.
+
+<Steps>
+  <Step title="Add the Redisson Spring Session dependency">
+    <CodeGroup>
+
+    ```xml Maven
+    <dependency>
+       <groupId>pro.redisson</groupId>
+       <!-- for Spring Session v2.x.x - v2.1.x -->
+       <!-- <artifactId>redisson-spring-session-20</artifactId> -->
+       <!-- for Spring Session v2.2.x - v2.7.x -->
+       <!-- <artifactId>redisson-spring-session-22</artifactId> -->
+       <!-- for Spring Session v3.x.x - v3.2.x -->
+       <!-- <artifactId>redisson-spring-session-30</artifactId> -->
+       <!-- for Spring Session v3.3.x - v4.x.x -->
+       <artifactId>redisson-spring-session-33</artifactId>
+       <version>3.45.0</version>
+    </dependency>
+    ```
+
+    ```groovy Gradle
+    // for Spring Session v2.x.x - v2.1.x
+    // compile 'pro.redisson:redisson-spring-session-20:3.45.0'
+    // for Spring Session v2.2.x - v2.7.x
+    // compile 'pro.redisson:redisson-spring-session-22:3.45.0'
+    // for Spring Session v3.x.x - v3.2.x
+    // compile 'pro.redisson:redisson-spring-session-30:3.45.0'
+    // for Spring Session v3.3.x - v4.x.x
+    compile 'pro.redisson:redisson-spring-session-33:3.45.0'
+    ```
+
+    </CodeGroup>
+  </Step>
+
+  <Step title="Enable local cached session">
+    ```java
+    @Configuration
+    @EnableLocalCachedRedisSession
+    // or for WebFlux: @EnableLocalCachedRedisWebSession
+    public class SessionConfig extends AbstractHttpSessionApplicationInitializer {
+
+        @Bean
+        public RedissonConnectionFactory redissonConnectionFactory(RedissonClient redisson) {
+            return new RedissonConnectionFactory(redisson);
+        }
+
+        @Bean(destroyMethod = "shutdown")
+        public RedissonClient redisson(@Value("classpath:/redisson.yaml") Resource configFile) throws IOException {
+           Config config = Config.fromYAML(configFile.getInputStream());
+           return Redisson.create(config);
+        }
+
+    }
+    ```
+
+    Key configuration settings for `@EnableLocalCachedRedisSession`:
+
+    | Setting | Description | Default |
+    |---|---|---|
+    | `maxInactiveIntervalInSeconds` | Session idle timeout in seconds | `1800` |
+    | `namespace` | Redis key prefix for session isolation | `"spring:session"` |
+    | `flushMode` | When changes are written (`ON_SAVE` or `IMMEDIATE`) | `ON_SAVE` |
+    | `saveMode` | Session save mode | `ON_SET_ATTRIBUTE` |
+    | `cleanupCron` | Cron expression for expired session cleanup | `"0 * * * * *"` |
+    | `broadcastSessionUpdates` | Broadcast updates across instances | `true` |
+  </Step>
+</Steps>
+
+---
+
+## Spring Transaction Manager
+
+Redisson implements `PlatformTransactionManager` and `ReactiveTransactionManager` to participate in Spring-managed transactions.
+
+### Setup
+
+<Steps>
+  <Step title="Add the dependency">
+    <CodeGroup>
+
+    ```xml Maven (Redisson PRO)
+    <dependency>
+       <groupId>pro.redisson</groupId>
+       <artifactId>redisson-spring-transaction</artifactId>
+       <version>3.45.0</version>
+    </dependency>
+    ```
+
+    ```xml Maven (Community Edition)
+    <dependency>
+       <groupId>org.redisson</groupId>
+       <artifactId>redisson-spring-transaction</artifactId>
+       <version>3.45.0</version>
+    </dependency>
+    ```
+
+    ```groovy Gradle (Redisson PRO)
+    compile 'pro.redisson:redisson-spring-transaction:3.45.0'
+    ```
+
+    ```groovy Gradle (Community Edition)
+    compile 'org.redisson:redisson-spring-transaction:3.45.0'
+    ```
+
+    </CodeGroup>
+  </Step>
+
+  <Step title="Configure the transaction manager">
+    ```java
+    @Configuration
+    @EnableTransactionManagement
+    public class RedissonTransactionContextConfig {
+
+        @Bean
+        public TransactionalBean transactionBean() {
+            return new TransactionalBean();
+        }
+
+        @Bean
+        public RedissonTransactionManager transactionManager(RedissonClient redisson) {
+            return new RedissonTransactionManager(redisson);
+        }
+
+        @Bean(destroyMethod = "shutdown")
+        public RedissonClient redisson(@Value("classpath:/redisson.yaml") Resource configFile) throws IOException {
+            Config config = Config.fromYAML(configFile.getInputStream());
+            return Redisson.create(config);
+        }
+
+    }
+    ```
+  </Step>
+
+  <Step title="Use @Transactional">
+    ```java
+    public class TransactionalBean {
+
+        @Autowired
+        private RedissonTransactionManager transactionManager;
+
+        @Transactional
+        public void commitData() {
+            RTransaction transaction = transactionManager.getCurrentTransaction();
+            RMap<String, String> map = transaction.getMap("test1");
+            map.put("1", "2");
+        }
+
+    }
+    ```
+
+    For reactive code, use `ReactiveRedissonTransactionManager`:
+
+    ```java
+    @Configuration
+    @EnableTransactionManagement
+    public class RedissonReactiveTransactionContextConfig {
+
+        @Bean
+        public ReactiveRedissonTransactionManager transactionManager(RedissonReactiveClient redisson) {
+            return new ReactiveRedissonTransactionManager(redisson);
+        }
+
+        @Bean(destroyMethod = "shutdown")
+        public RedissonReactiveClient redisson(@Value("classpath:/redisson.yaml") Resource configFile) throws IOException {
+            Config config = Config.fromYAML(configFile.getInputStream());
+            return Redisson.create(config).reactive();
+        }
+
+    }
+
+    public class TransactionalBean {
+
+        @Autowired
+        private ReactiveRedissonTransactionManager transactionManager;
+
+        @Transactional
+        public Mono<Void> commitData() {
+            Mono<RTransactionReactive> transaction = transactionManager.getCurrentTransaction();
+            return transaction.flatMap(t -> {
+                RMapReactive<String, String> map = t.getMap("test1");
+                return map.put("1", "2");
+            }).then();
+        }
+
+    }
+    ```
+  </Step>
+</Steps>
+
+---
+
+## Spring Cloud Stream
+
+<Note>Spring Cloud Stream binder support is available only in Redisson PRO.</Note>
+
+Redisson implements a Spring Cloud Stream binder backed by the Reliable Queue for guaranteed message delivery.
+
+### Version compatibility
+
+| Spring Cloud Stream | Spring Cloud | Spring Boot |
+|---|---|---|
+| 5.0.x | 2025.1.x | 4.0.x |
+| 4.3.x | 2025.0.x | 3.5.x |
+| 4.2.x | 2024.0.x | 3.4.x |
+| 4.1.x | 2023.0.x | 3.0.x - 3.3.x |
+| 4.0.x | 2022.0.x | 3.0.x - 3.3.x |
+| 3.2.x | 2021.0.x | 2.6.x, 2.7.x |
+| 3.1.x | 2020.0.x | 2.4.x, 2.5.x |
+
+### Setup
+
+<Steps>
+  <Step title="Add the dependency">
+    <CodeGroup>
+
+    ```xml Maven
+    <dependency>
+        <groupId>pro.redisson</groupId>
+        <artifactId>spring-cloud-stream-binder-redisson</artifactId>
+        <version>3.45.0</version>
+    </dependency>
+    ```
+
+    ```groovy Gradle
+    compile 'pro.redisson:spring-cloud-stream-binder-redisson:3.45.0'
+    ```
+
+    </CodeGroup>
+  </Step>
+
+  <Step title="Receive messages">
+    Register a consumer bean:
+
+    ```java
+    @Bean
+    public Consumer<MyObject> receiveMessage() {
+      return obj -> {
+         // process received object
+      };
+    }
+    ```
+
+    Configure the channel binding in `application.yml`:
+
+    ```yaml
+    spring:
+      cloud:
+        stream:
+          bindings:
+            receiveMessage-in-0:
+              destination: my-channel
+          redisson:
+            bindings:
+              receiveMessage-in-0:
+                consumer:
+                  pollBatchSize: 15
+                  visibilityTimeout: 60s
+    ```
+
+    Consumer settings:
+
+    | Setting | Description | Default |
+    |---|---|---|
+    | `pollBatchSize` | Max messages per poll | `10` |
+    | `visibilityTimeout` | Message invisibility window after retrieval | `30s` |
+    | `negativeAcknowledgeDelay` | Delay before redelivery after error | `15s` |
+  </Step>
+
+  <Step title="Publish messages">
+    Register a supplier bean:
+
+    ```java
+    @Bean
+    public Supplier<MyObject> feedSupplier() {
+        return () -> new MyObject();
+    }
+    ```
+
+    Or use `StreamBridge` for programmatic publishing:
+
+    ```java
+    @Autowired
+    StreamBridge bridge;
+
+    public void publish(MyObject obj) {
+        bridge.send("feedSupplier-out-0", obj);
+    }
+    ```
+
+    Configure the output binding:
+
+    ```yaml
+    spring:
+      cloud:
+        stream:
+          bindings:
+            feedSupplier-out-0:
+              destination: my-channel
+              producer:
+                useNativeEncoding: true
+    ```
+  </Step>
+</Steps>

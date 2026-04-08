@@ -1,0 +1,881 @@
+---
+title: "Distributed Collections"
+description: "Redisson distributed collection types: Map, LocalCachedMap, MapCache, Multimap, Set, SortedSet, ScoredSortedSet, LexSortedSet, List, TimeSeries, and VectorSet."
+---
+
+Redisson provides distributed implementations of all standard Java collection interfaces backed by Redis or Valkey. All objects are thread-safe and support Sync, Async, Reactive (Project Reactor), and RxJava3 programming models.
+
+## Map (RMap)
+
+[`RMap`](https://static.javadoc.io/org.redisson/redisson/latest/org/redisson/api/RMap.html) implements `java.util.concurrent.ConcurrentMap`. Redis/Valkey uses serialized key state to determine uniqueness rather than `hashCode()`/`equals()`.
+
+<Tip>
+  Use `fast*` methods (`fastPut`, `fastRemove`, `fastPutIfAbsent`) when you don't need the previous value — they skip the extra round-trip to retrieve the old value.
+</Tip>
+
+```java
+RMap<String, SomeObject> map = redisson.getMap("anyMap");
+SomeObject prevObject = map.put("123", new SomeObject());
+SomeObject currentObject = map.putIfAbsent("323", new SomeObject());
+SomeObject obj = map.remove("123");
+
+// fast* methods when previous value is not required
+map.fastPut("a", new SomeObject());
+map.fastPutIfAbsent("d", new SomeObject());
+map.fastRemove("b");
+
+RFuture<SomeObject> putAsyncFuture = map.putAsync("321", new SomeObject());
+RFuture<Void> fastPutAsyncFuture = map.fastPutAsync("321", new SomeObject());
+map.fastRemoveAsync("321");
+```
+
+### Per-key Locking
+
+`RMap` can bind a `Lock`, `ReadWriteLock`, `Semaphore`, or `CountDownLatch` per map key:
+
+```java
+RMap<MyKey, MyValue> map = redisson.getMap("anyMap");
+MyKey k = new MyKey();
+
+RLock keyLock = map.getLock(k);
+keyLock.lock();
+try {
+    MyValue v = map.get(k);
+    // process value ...
+} finally {
+    keyLock.unlock();
+}
+
+RReadWriteLock rwLock = map.getReadWriteLock(k);
+rwLock.readLock().lock();
+try {
+    MyValue v = map.get(k);
+    // process value ...
+} finally {
+    rwLock.readLock().unlock();
+}
+```
+
+### Eviction, Local Cache and Data Partitioning
+
+Redisson provides several Map variants to address different performance and eviction requirements.
+
+**No eviction**
+
+| Method | Local cache | Data partitioning | Ultra-fast |
+|---|:---:|:---:|:---:|
+| `getMap()` (open-source) | ❌ | ❌ | ❌ |
+| `getLocalCachedMap()` (open-source) | ✔️ | ❌ | ❌ |
+| `getMap()` (Redisson PRO) | ❌ | ❌ | ✔️ |
+| `getLocalCachedMap()` (Redisson PRO) | ✔️ | ❌ | ✔️ |
+| `getClusteredMap()` (Redisson PRO) | ❌ | ✔️ | ✔️ |
+| `getClusteredLocalCachedMap()` (Redisson PRO) | ✔️ | ✔️ | ✔️ |
+
+**Scripted eviction** (`RMapCache`) — TTL/max-idle per entry via scheduled Lua tasks:
+
+| Method | Local cache | Data partitioning | Ultra-fast |
+|---|:---:|:---:|:---:|
+| `getMapCache()` (open-source) | ❌ | ❌ | ❌ |
+| `getLocalCachedMapCache()` (Redisson PRO) | ✔️ | ❌ | ✔️ |
+| `getClusteredMapCache()` (Redisson PRO) | ❌ | ✔️ | ✔️ |
+
+---
+
+## Map with Local Cache (RLocalCachedMap)
+
+`RLocalCachedMap` implements a near-cache on the Redisson client side, delivering up to **45× faster** read performance by avoiding network round-trips. All local-cache instances with the same name share a pub/sub channel to exchange invalidation events.
+
+<Warning>
+  Use a single `RLocalCachedMap` instance per unique name per Redisson client. Reuse the same `LocalCachedMapOptions` across all instances with the same name.
+</Warning>
+
+```java
+LocalCachedMapOptions options = LocalCachedMapOptions.defaults()
+    // Cache misses stored locally
+    .storeCacheMiss(false)
+    // LOCALCACHE or LOCALCACHE_REDIS
+    .storeMode(StoreMode.LOCALCACHE_REDIS)
+    // REDISSON or CAFFEINE
+    .cacheProvider(CacheProvider.REDISSON)
+    // LFU, LRU, SOFT, WEAK, or NONE
+    .evictionPolicy(EvictionPolicy.NONE)
+    // 0 = unbounded
+    .cacheSize(1000)
+    // CLEAR, LOAD, or NONE
+    .reconnectionStrategy(ReconnectionStrategy.NONE)
+    // INVALIDATE, UPDATE, or NONE
+    .syncStrategy(SyncStrategy.INVALIDATE)
+    .timeToLive(Duration.ofSeconds(10))
+    .maxIdle(Duration.ofSeconds(10))
+    .expirationEventPolicy(ExpirationEventPolicy.SUBSCRIBE_WITH_KEYEVENT_PATTERN);
+
+RLocalCachedMap<String, Integer> map = redisson.getLocalCachedMap("test", options);
+
+map.fastPut("a", 1);
+map.fastPutIfAbsent("d", 32);
+map.fastRemove("b");
+
+// Destroy when no longer needed
+map.destroy();
+```
+
+---
+
+## MapCache (RMapCache)
+
+[`RMapCache`](https://static.javadoc.io/org.redisson/redisson/latest/org/redisson/api/RMapCache.html) extends `RMap` with per-entry TTL and optional max-idle time. Expired entries are cleaned via a Redisson-managed eviction task.
+
+```java
+RMapCache<String, SomeObject> map = redisson.getMapCache("anyMap");
+
+// ttl = 10 minutes
+map.put("key1", new SomeObject(), 10, TimeUnit.MINUTES);
+
+// ttl = 10 minutes, maxIdleTime = 10 seconds
+map.put("key1", new SomeObject(), 10, TimeUnit.MINUTES, 10, TimeUnit.SECONDS);
+
+// ttl = 3 seconds
+map.putIfAbsent("key2", new SomeObject(), 3, TimeUnit.SECONDS);
+
+// Destroy when no longer needed
+map.destroy();
+```
+
+### LRU/LFU Bounded Map
+
+Maps implementing `RMapCache` can be bounded by entry count using LRU or LFU eviction:
+
+```java
+RMapCache<String, SomeObject> map = redisson.getMapCache("anyMap");
+
+// Limit to 10 entries using LRU
+map.trySetMaxSize(10);
+// Limit to 10 entries using LFU
+map.trySetMaxSize(10, EvictionMode.LFU);
+
+map.put("1", new SomeObject());
+map.put("2", new SomeObject(), 1, TimeUnit.SECONDS);
+```
+
+### Map Persistence
+
+`RMap` supports three persistence strategies for integrating with an external storage (database, web service, etc.):
+
+**Read-through** — missing entries are loaded via `MapLoader`:
+
+```java
+MapLoader<String, String> mapLoader = new MapLoader<String, String>() {
+    @Override
+    public Iterable<String> loadAllKeys() {
+        // return all keys from external storage
+    }
+
+    @Override
+    public String load(String key) {
+        // load single value from external storage
+        return externalDb.get(key);
+    }
+};
+
+RMap<String, String> map = redisson.getMap("test",
+    MapOptions.<String, String>defaults().loader(mapLoader));
+```
+
+**Write-through** — updates are synchronously written via `MapWriter`:
+
+```java
+MapOptions<K, V> options = MapOptions.<K, V>defaults()
+    .writer(mapWriter)
+    .writeMode(WriteMode.WRITE_THROUGH);
+```
+
+**Write-behind** — updates are batched and asynchronously written:
+
+```java
+MapOptions<K, V> options = MapOptions.<K, V>defaults()
+    .writer(mapWriter)
+    .writeMode(WriteMode.WRITE_BEHIND)
+    .writeBehindDelay(5000)
+    .writeBehindBatchSize(100);
+```
+
+### Listeners
+
+| Listener | Event | `notify-keyspace-events` |
+|---|---|---|
+| `TrackingListener` | Entry created/removed/updated after read | — |
+| `MapPutListener` | Entry created/updated | `Eh` |
+| `MapRemoveListener` | Entry removed | `Eh` |
+| `ExpiredObjectListener` | Map object expired | `Ex` |
+| `DeletedObjectListener` | Map object deleted | `Eg` |
+
+```java
+RMap<String, SomeObject> map = redisson.getMap("anyMap");
+
+int listenerId = map.addListener(new MapPutListener() {
+    @Override
+    public void onPut(String name) {
+        // ...
+    }
+});
+
+map.removeListener(listenerId);
+```
+
+---
+
+## Multimap (RSetMultimap / RListMultimap)
+
+[`RMultimap`](https://static.javadoc.io/org.redisson/redisson/latest/org/redisson/api/RMultimap.html) stores multiple values per key. Key count is limited to `4,294,967,295` elements.
+
+### Set-based Multimap
+
+Does not allow duplicate values per key:
+
+```java
+RSetMultimap<SimpleKey, SimpleValue> map = redisson.getSetMultimap("myMultimap");
+map.put(new SimpleKey("0"), new SimpleValue("1"));
+map.put(new SimpleKey("0"), new SimpleValue("2"));
+map.put(new SimpleKey("3"), new SimpleValue("4"));
+
+Set<SimpleValue> allValues = map.get(new SimpleKey("0"));
+
+List<SimpleValue> newValues = Arrays.asList(new SimpleValue("7"), new SimpleValue("6"), new SimpleValue("5"));
+Set<SimpleValue> oldValues = map.replaceValues(new SimpleKey("0"), newValues);
+
+Set<SimpleValue> removedValues = map.removeAll(new SimpleKey("0"));
+```
+
+### List-based Multimap
+
+Preserves insertion order and allows duplicate values per key:
+
+```java
+RListMultimap<SimpleKey, SimpleValue> map = redisson.getListMultimap("test1");
+map.put(new SimpleKey("0"), new SimpleValue("1"));
+map.put(new SimpleKey("0"), new SimpleValue("2"));
+map.put(new SimpleKey("0"), new SimpleValue("1")); // duplicate allowed
+
+List<SimpleValue> allValues = map.get(new SimpleKey("0"));
+
+Collection<SimpleValue> newValues = Arrays.asList(new SimpleValue("7"), new SimpleValue("6"), new SimpleValue("5"));
+List<SimpleValue> oldValues = map.replaceValues(new SimpleKey("0"), newValues);
+```
+
+### Multimap Eviction
+
+Use `RSetMultimapCache` / `RListMultimapCache` for TTL-based key eviction. Redis 7.4+ native eviction is supported via `RSetMultimapCacheNative` and `RListMultimapCacheNative`.
+
+<Tabs>
+  <Tab title="Sync">
+    ```java
+    // Scripted eviction
+    RSetMultimapCache<String, String> multimap = redisson.getSetMultimapCache("myMultimap");
+    // Native eviction (Redis 7.4+)
+    // RSetMultimapCacheNative<String, String> multimap = redisson.getSetMultimapCacheNative("myMultimap");
+
+    multimap.put("1", "a");
+    multimap.put("1", "b");
+    multimap.put("2", "e");
+
+    multimap.expireKey("2", 10, TimeUnit.MINUTES);
+
+    // Destroy when no longer needed
+    multimap.destroy();
+    ```
+  </Tab>
+  <Tab title="Async">
+    ```java
+    RSetMultimapCacheAsync<String, String> multimap = redisson.getSetMultimapCache("myMultimap");
+
+    RFuture<Boolean> f1 = multimap.putAsync("1", "a");
+    RFuture<Boolean> f2 = multimap.putAsync("1", "b");
+    RFuture<Boolean> exFuture = multimap.expireKeyAsync("2", 10, TimeUnit.MINUTES);
+
+    multimap.destroy();
+    ```
+  </Tab>
+  <Tab title="Reactive">
+    ```java
+    RedissonReactiveClient redissonReactive = redisson.reactive();
+    RSetMultimapCacheReactive<String, String> multimap = redissonReactive.getSetMultimapCache("myMultimap");
+
+    Mono<Boolean> f1 = multimap.put("1", "a");
+    Mono<Boolean> exMono = multimap.expireKey("2", 10, TimeUnit.MINUTES);
+    multimap.destroy();
+    ```
+  </Tab>
+  <Tab title="RxJava3">
+    ```java
+    RedissonRxClient redissonRx = redisson.rxJava();
+    RSetMultimapCacheRx<String, String> multimap = redissonRx.getSetMultimapCache("myMultimap");
+
+    Single<Boolean> f1 = multimap.put("1", "a");
+    Single<Boolean> exRx = multimap.expireKey("2", 10, TimeUnit.MINUTES);
+    multimap.destroy();
+    ```
+  </Tab>
+</Tabs>
+
+---
+
+## Set (RSet)
+
+[`RSet`](https://static.javadoc.io/org.redisson/redisson/latest/org/redisson/api/RSet.html) implements `java.util.Set`. Element uniqueness is checked via serialized state. Size is limited to `4,294,967,295` elements. This object is thread-safe.
+
+```java
+RSet<SomeObject> set = redisson.getSet("anySet");
+set.add(new SomeObject());
+set.remove(new SomeObject());
+```
+
+Bind a lock per value:
+
+```java
+RSet<MyObject> set = redisson.getSet("anySet");
+MyObject value = new MyObject();
+RLock lock = set.getLock(value);
+lock.lock();
+try {
+    // process value ...
+} finally {
+    lock.unlock();
+}
+```
+
+### Set Eviction
+
+`RSetCache` adds TTL per element via a Redisson eviction task:
+
+```java
+RSetCache<SomeObject> set = redisson.getSetCache("mySet");
+
+// ttl = 10 minutes
+set.add(new SomeObject(), 10, TimeUnit.MINUTES);
+
+set.destroy();
+```
+
+| Method | Data partitioning | Entry eviction | Ultra-fast |
+|---|:---:|:---:|:---:|
+| `getSet()` (open-source) | ❌ | ❌ | ❌ |
+| `getSetCache()` (open-source) | ❌ | ✔️ | ❌ |
+| `getSet()` (Redisson PRO) | ❌ | ❌ | ✔️ |
+| `getClusteredSet()` (Redisson PRO) | ✔️ | ❌ | ✔️ |
+| `getClusteredSetCache()` (Redisson PRO) | ✔️ | ✔️ | ✔️ |
+
+---
+
+## SortedSet (RSortedSet)
+
+[`RSortedSet`](https://static.javadoc.io/org.redisson/redisson/latest/org/redisson/api/RSortedSet.html) implements `java.util.SortedSet`. Elements are ordered by a `Comparator`. For `String` data, prefer `RLexSortedSet` for better performance.
+
+```java
+RSortedSet<Integer> set = redisson.getSortedSet("anySet");
+set.trySetComparator(new MyComparator()); // set comparator
+
+set.add(3);
+set.add(1);
+set.add(2);
+
+set.removeAsync(0);
+set.addAsync(5);
+```
+
+---
+
+## ScoredSortedSet (RScoredSortedSet)
+
+[`RScoredSortedSet`](https://static.javadoc.io/org.redisson/redisson/latest/org/redisson/api/RScoredSortedSet.html) sorts elements by a floating-point score assigned at insertion time. Supports rank queries and score-range queries. Size is limited to `4,294,967,295` elements.
+
+```java
+RScoredSortedSet<SomeObject> set = redisson.getScoredSortedSet("simple");
+
+set.add(0.13, new SomeObject(a, b));
+set.addAsync(0.251, new SomeObject(c, d));
+set.add(0.302, new SomeObject(g, d));
+
+set.pollFirst();
+set.pollLast();
+
+int index = set.rank(new SomeObject(g, d));       // element index
+Double score = set.getScore(new SomeObject(g, d)); // element score
+```
+
+### Data Partitioning
+
+`RClusteredScoredSortedSet` (Redisson PRO) partitions data across cluster nodes:
+
+```java
+RClusteredScoredSortedSet<String> set = redisson.getClusteredScoredSortedSet("mySet");
+set.add(1.1, "v1");
+set.add(1.2, "v2");
+
+ScoredEntry<String> first = set.firstEntry();
+ScoredEntry<String> polled = set.pollFirstEntry();
+```
+
+---
+
+## LexSortedSet (RLexSortedSet)
+
+`RLexSortedSet` stores String elements sorted in lexicographic order using Redis sorted sets where all scores are `0`. Optimized for lexicographic range queries — use this over `RSortedSet` when working with String data.
+
+<Note>
+  All elements must be unique strings. Use `addAll` for bulk insertion and `range`/`rangeHead`/`rangeTail` for lexicographic range queries.
+</Note>
+
+---
+
+## List (RList)
+
+[`RList`](https://static.javadoc.io/org.redisson/redisson/latest/org/redisson/api/RList.html) implements `java.util.List`, providing a distributed indexed list backed by Redis.
+
+### Basic Operations
+
+<Tabs>
+  <Tab title="Sync">
+    ```java
+    RList<String> list = redisson.getList("myList");
+
+    list.add("element1");
+    list.add("element2");
+    list.addAll(Arrays.asList("element3", "element4", "element5"));
+
+    // Insert relative to existing element
+    list.addBefore("element2", "beforeElement2");
+    list.addAfter("element2", "afterElement2");
+
+    // Add at specific index
+    list.add(0, "firstElement");
+    ```
+  </Tab>
+  <Tab title="Async">
+    ```java
+    RList<String> list = redisson.getList("myList");
+
+    RFuture<Boolean> future1 = list.addAsync("element1");
+    RFuture<Boolean> future3 = list.addAllAsync(Arrays.asList("element3", "element4", "element5"));
+
+    RFuture<Integer> future5 = list.addBeforeAsync("element2", "beforeElement2");
+    RFuture<Integer> future6 = list.addAfterAsync("element2", "afterElement2");
+    ```
+  </Tab>
+  <Tab title="Reactive">
+    ```java
+    RedissonReactiveClient redisson = redissonClient.reactive();
+    RListReactive<String> list = redisson.getList("myList");
+
+    Mono<Boolean> mono1 = list.add("element1");
+    Mono<Boolean> mono3 = list.addAll(Arrays.asList("element3", "element4", "element5"));
+
+    Mono<Integer> mono5 = list.addBefore("element2", "beforeElement2");
+    Mono<Integer> mono6 = list.addAfter("element2", "afterElement2");
+    ```
+  </Tab>
+  <Tab title="RxJava3">
+    ```java
+    RedissonRxClient redisson = redissonClient.rxJava();
+    RListRx<String> list = redisson.getList("myList");
+
+    Single<Boolean> single1 = list.add("element1");
+    Single<Boolean> single3 = list.addAll(Arrays.asList("element3", "element4", "element5"));
+
+    Single<Integer> single4 = list.addBefore("element2", "beforeElement2");
+    Single<Integer> single5 = list.addAfter("element2", "afterElement2");
+    ```
+  </Tab>
+</Tabs>
+
+### Indexed Access and Bulk Read
+
+<Tabs>
+  <Tab title="Sync">
+    ```java
+    RList<String> list = redisson.getList("myList");
+
+    String element = list.get(0);
+    String oldValue = list.set(0, "newElement");
+    list.fastSet(0, "anotherElement");
+
+    // Read multiple indexes at once
+    List<String> elements = list.get(0, 2, 4, 6);
+
+    // Read all elements
+    List<String> allElements = list.readAll();
+
+    // Range (inclusive, negative indexes supported)
+    List<String> range = list.range(2, 8);
+
+    // Trim to keep only elements [0..9]
+    list.trim(0, 9);
+    ```
+  </Tab>
+  <Tab title="Async">
+    ```java
+    RList<String> list = redisson.getList("myList");
+
+    RFuture<String> getFuture = list.getAsync(0);
+    RFuture<List<String>> bulkFuture = list.getAsync(0, 2, 4, 6);
+    RFuture<List<String>> allFuture = list.readAllAsync();
+    RFuture<List<String>> rangeFuture = list.rangeAsync(2, 8);
+    RFuture<Void> trimFuture = list.trimAsync(0, 9);
+    ```
+  </Tab>
+  <Tab title="Reactive">
+    ```java
+    RedissonReactiveClient redisson = redissonClient.reactive();
+    RListReactive<String> list = redisson.getList("myList");
+
+    Mono<String> getMono = list.get(0);
+    Mono<List<String>> allMono = list.readAll();
+    Mono<List<String>> rangeMono = list.range(2, 8);
+    Mono<Void> trimMono = list.trim(0, 9);
+    ```
+  </Tab>
+  <Tab title="RxJava3">
+    ```java
+    RedissonRxClient redisson = redissonClient.rxJava();
+    RListRx<String> list = redisson.getList("myList");
+
+    Single<String> getSingle = list.get(0);
+    Single<List<String>> allSingle = list.readAll();
+    Single<List<String>> rangeSingle = list.range(2, 8);
+    Completable trimCompletable = list.trim(0, 9);
+    ```
+  </Tab>
+</Tabs>
+
+### Distributed Iterator
+
+```java
+RList<String> list = redisson.getList("myList");
+
+// Shared distributed iterator (state stored in Redis)
+Iterator<String> distIterator = list.distributedIterator("iteratorName", 100);
+while (distIterator.hasNext()) {
+    String element = distIterator.next();
+}
+```
+
+---
+
+## Time Series (RTimeSeries)
+
+[`RTimeSeries`](https://www.javadoc.io/doc/org.redisson/redisson/latest/org/redisson/api/RTimeSeries.html) stores values indexed by timestamp, automatically ordered. Supports per-entry TTL and range queries. Ideal for metrics, sensor data, and event logs. This object is thread-safe.
+
+### Adding Entries
+
+<Tabs>
+  <Tab title="Sync">
+    ```java
+    RTimeSeries<String> ts = redisson.getTimeSeries("myTimeSeries");
+
+    ts.add(201908110501L, "10%");
+    ts.add(201908110502L, "30%");
+
+    // With per-entry TTL
+    ts.add(201908110510L, "85%", 10, TimeUnit.HOURS);
+
+    // Add multiple entries
+    ts.addAll(Map.of(201908110601L, "15%",
+                     201908110602L, "25%"));
+    ```
+  </Tab>
+  <Tab title="Async">
+    ```java
+    RTimeSeries<String> ts = redisson.getTimeSeries("myTimeSeries");
+
+    RFuture<Void> f1 = ts.addAsync(201908110501L, "10%");
+    RFuture<Void> f2 = ts.addAsync(201908110510L, "85%", 10, TimeUnit.HOURS);
+
+    RFuture<Void> f3 = ts.addAllAsync(Map.of(201908110601L, "15%",
+                                              201908110602L, "25%"));
+    ```
+  </Tab>
+  <Tab title="Reactive">
+    ```java
+    RedissonReactiveClient redisson = redissonClient.reactive();
+    RTimeSeriesReactive<String> ts = redisson.getTimeSeries("myTimeSeries");
+
+    Mono<Void> m1 = ts.add(201908110501L, "10%");
+    Mono<Void> m2 = ts.add(201908110510L, "85%", 10, TimeUnit.HOURS);
+    ```
+  </Tab>
+  <Tab title="RxJava3">
+    ```java
+    RedissonRxClient redisson = redissonClient.rxJava();
+    RTimeSeriesRx<String> ts = redisson.getTimeSeries("myTimeSeries");
+
+    Completable c1 = ts.add(201908110501L, "10%");
+    Completable c2 = ts.add(201908110510L, "85%", 10, TimeUnit.HOURS);
+    ```
+  </Tab>
+</Tabs>
+
+### Range Queries
+
+<Tabs>
+  <Tab title="Sync">
+    ```java
+    RTimeSeries<String> ts = redisson.getTimeSeries("myTimeSeries");
+
+    // Get values in timestamp range (inclusive)
+    Collection<String> values = ts.range(201908110501L, 201908110508L);
+
+    // Get full entries (with timestamps)
+    Collection<TimeSeriesEntry<String>> entries = ts.entryRange(201908110501L, 201908110508L);
+
+    // Reversed range
+    Collection<TimeSeriesEntry<String>> reversed = ts.entryRangeReversed(201908110501L, 201908110508L);
+
+    // Poll (get and remove) N entries
+    Collection<String> firstValues = ts.pollFirst(2);
+    Collection<String> lastValues = ts.pollLast(2);
+
+    // First/last timestamps
+    TimeSeriesEntry<String> first = ts.first();
+    TimeSeriesEntry<String> last = ts.last();
+    ```
+  </Tab>
+  <Tab title="Async">
+    ```java
+    RTimeSeries<String> ts = redisson.getTimeSeries("myTimeSeries");
+
+    RFuture<Collection<String>> values = ts.rangeAsync(201908110501L, 201908110508L);
+    RFuture<Collection<TimeSeriesEntry<String>>> entries = ts.entryRangeAsync(201908110501L, 201908110508L);
+    RFuture<Collection<String>> firstValues = ts.pollFirstAsync(2);
+    RFuture<TimeSeriesEntry<String>> first = ts.firstAsync();
+    ```
+  </Tab>
+  <Tab title="Reactive">
+    ```java
+    RedissonReactiveClient redisson = redissonClient.reactive();
+    RTimeSeriesReactive<String> ts = redisson.getTimeSeries("myTimeSeries");
+
+    Mono<Collection<String>> values = ts.range(201908110501L, 201908110508L);
+    Mono<Collection<TimeSeriesEntry<String>>> entries = ts.entryRange(201908110501L, 201908110508L);
+    Mono<Collection<String>> firstValues = ts.pollFirst(2);
+    ```
+  </Tab>
+  <Tab title="RxJava3">
+    ```java
+    RedissonRxClient redisson = redissonClient.rxJava();
+    RTimeSeriesRx<String> ts = redisson.getTimeSeries("myTimeSeries");
+
+    Single<Collection<String>> values = ts.range(201908110501L, 201908110508L);
+    Single<Collection<TimeSeriesEntry<String>>> entries = ts.entryRange(201908110501L, 201908110508L);
+    Single<Collection<String>> firstValues = ts.pollFirst(2);
+    ```
+  </Tab>
+</Tabs>
+
+---
+
+## Vector Set (RVectorSet)
+
+[`RVectorSet`](https://www.javadoc.io/doc/org.redisson/redisson/latest/org/redisson/api/RVectorSet.html) stores high-dimensional vector data and enables fast approximate nearest-neighbor search using the HNSW algorithm. Ideal for AI/ML applications such as semantic search, recommendations, and RAG pipelines.
+
+<Note>
+  Requires **Redis 8.0+**.
+</Note>
+
+### Storing Vectors
+
+<Tabs>
+  <Tab title="Sync">
+    ```java
+    RVectorSet<String> vectorSet = redisson.getVectorSet("embeddings");
+
+    // Add element with its embedding vector
+    vectorSet.add(VectorAddArgs.element("doc1")
+        .vector(0.12, -0.34, 0.56, 0.78, -0.91));
+
+    vectorSet.add(VectorAddArgs.element("doc2")
+        .vector(-0.23, 0.45, -0.67, 0.89, 0.12));
+
+    // Add with JSON attributes
+    vectorSet.add(VectorAddArgs.element("product-123")
+        .vector(0.12, -0.34, 0.56)
+        .attributes("{\"category\": \"electronics\", \"price\": 299.99}"));
+
+    List<Double> vector = vectorSet.getVector("doc1");
+    long dimensions = vectorSet.dim();
+    long count = vectorSet.size();
+    ```
+  </Tab>
+  <Tab title="Async">
+    ```java
+    RVectorSet<String> vectorSet = redisson.getVectorSet("embeddings");
+
+    RFuture<Boolean> f1 = vectorSet.addAsync(VectorAddArgs.element("doc1")
+        .vector(0.12, -0.34, 0.56, 0.78, -0.91));
+
+    RFuture<List<Double>> vectorFuture = vectorSet.getVectorAsync("doc1");
+    RFuture<Long> dimFuture = vectorSet.dimAsync();
+    ```
+  </Tab>
+  <Tab title="Reactive">
+    ```java
+    RedissonReactiveClient redisson = redissonClient.reactive();
+    RVectorSetReactive<String> vectorSet = redisson.getVectorSet("embeddings");
+
+    Mono<Boolean> m1 = vectorSet.add(VectorAddArgs.element("doc1")
+        .vector(0.12, -0.34, 0.56, 0.78, -0.91));
+
+    Mono<List<Double>> vectorMono = vectorSet.getVector("doc1");
+    ```
+  </Tab>
+  <Tab title="RxJava3">
+    ```java
+    RedissonRxClient redisson = redissonClient.rxJava();
+    RVectorSetRx<String> vectorSet = redisson.getVectorSet("embeddings");
+
+    Single<Boolean> s1 = vectorSet.add(VectorAddArgs.element("doc1")
+        .vector(0.12, -0.34, 0.56, 0.78, -0.91));
+
+    Maybe<List<Double>> vectorMaybe = vectorSet.getVector("doc1");
+    ```
+  </Tab>
+</Tabs>
+
+### Similarity Search
+
+<Tabs>
+  <Tab title="Sync">
+    ```java
+    RVectorSet<String> vectorSet = redisson.getVectorSet("embeddings");
+
+    // Find top-10 nearest neighbors by vector
+    List<String> similar = vectorSet.getSimilar(
+        VectorSimilarArgs.vector(0.12, -0.34, 0.56, 0.78, -0.91)
+            .count(10));
+
+    // Find nearest neighbors to an existing element
+    List<String> similarToDoc = vectorSet.getSimilar(
+        VectorSimilarArgs.element("doc1").count(5));
+
+    // With similarity scores
+    List<ScoredEntry<String>> similarWithScores = vectorSet.getSimilarWithScores(
+        VectorSimilarArgs.vector(0.12, -0.34, 0.56, 0.78, -0.91)
+            .count(10));
+
+    // Filtered by JSON attributes
+    List<String> filtered = vectorSet.getSimilar(
+        VectorSimilarArgs.vector(0.12, -0.34, 0.56)
+            .count(10)
+            .filter(".price < 300 and .inStock == true"));
+    ```
+  </Tab>
+  <Tab title="Async">
+    ```java
+    RVectorSet<String> vectorSet = redisson.getVectorSet("embeddings");
+
+    RFuture<List<String>> similarFuture = vectorSet.getSimilarAsync(
+        VectorSimilarArgs.vector(0.12, -0.34, 0.56, 0.78, -0.91).count(10));
+
+    RFuture<List<ScoredEntry<String>>> scoresFuture = vectorSet.getSimilarWithScoresAsync(
+        VectorSimilarArgs.vector(0.12, -0.34, 0.56, 0.78, -0.91).count(10));
+    ```
+  </Tab>
+  <Tab title="Reactive">
+    ```java
+    RedissonReactiveClient redisson = redissonClient.reactive();
+    RVectorSetReactive<String> vectorSet = redisson.getVectorSet("embeddings");
+
+    Mono<List<String>> similarMono = vectorSet.getSimilar(
+        VectorSimilarArgs.vector(0.12, -0.34, 0.56, 0.78, -0.91).count(10));
+    ```
+  </Tab>
+  <Tab title="RxJava3">
+    ```java
+    RedissonRxClient redisson = redissonClient.rxJava();
+    RVectorSetRx<String> vectorSet = redisson.getVectorSet("embeddings");
+
+    Single<List<String>> similarSingle = vectorSet.getSimilar(
+        VectorSimilarArgs.vector(0.12, -0.34, 0.56, 0.78, -0.91).count(10));
+    ```
+  </Tab>
+</Tabs>
+
+### Use Cases
+
+**Semantic Search** — store text embeddings from LLMs and find semantically similar documents:
+
+```java
+RVectorSet<String> vectorSet = redisson.getVectorSet("documents");
+
+// Index a document
+vectorSet.add(VectorAddArgs.element("doc-" + docId)
+    .vector(embeddingModel.encode(documentText))
+    .attributes("{\"title\": \"" + title + "\"}"));
+
+// Query
+List<String> relevantDocs = vectorSet.getSimilar(
+    VectorSimilarArgs.vector(embeddingModel.encode(userQuery)).count(10));
+```
+
+**RAG (Retrieval-Augmented Generation)** — retrieve relevant context for LLM prompts:
+
+```java
+List<String> contextChunks = vectorSet.getSimilar(
+    VectorSimilarArgs.vector(embeddingModel.encode(userQuestion)).count(5));
+
+String context = contextChunks.stream()
+    .map(chunkId -> getChunkContent(chunkId))
+    .collect(Collectors.joining("\n"));
+
+String answer = llm.generate(userQuestion, context);
+```
+
+---
+
+## JSON Store (RJsonStore)
+
+<Note>
+  This feature is available only in [Redisson PRO](https://redisson.pro/feature-comparison.html).
+</Note>
+
+[`RJsonStore`](https://www.javadoc.io/doc/org.redisson/redisson/latest/org/redisson/api/RJsonStore.html) is a distributed key-value store for JSON objects. Supports per-entry TTL, bulk get/set/delete, and full-text search via RedisSearch. An `RLocalCachedJsonStore` variant adds a near-cache for up to **45× faster** reads.
+
+```java
+RJsonStore<String, MyObject> store = redisson.getJsonStore("test", new JacksonCodec<>(MyObject.class));
+
+MyObject t1 = new MyObject();
+t1.setName("name1");
+
+// Write
+store.set("1", t1);
+store.set("1", t1, Duration.ofSeconds(100)); // with TTL
+
+// Bulk write
+Map<String, MyObject> entries = Map.of("1", t1, "2", t2);
+store.set(entries);
+
+// Read
+MyObject value = store.get("1");
+Map<String, MyObject> loaded = store.get(Set.of("1", "2"));
+
+// Delete
+store.delete("1");
+store.delete(Set.of("1", "2"));
+
+// Iterate keys
+Set<String> keys = store.readAllKeySet();
+```
+
+---
+
+## Related Pages
+
+<CardGroup cols={2}>
+  <Card title="Objects" href="/data-structures/objects">
+    RBucket, RJsonBucket, RGeo, RBitSet, RBloomFilter, RHyperLogLog, RRateLimiter.
+  </Card>
+  <Card title="Queues" href="/data-structures/queues">
+    FIFO, blocking, priority, delayed, stream, and reliable queue implementations.
+  </Card>
+  <Card title="Counters" href="/data-structures/counters">
+    AtomicLong, AtomicDouble, LongAdder, DoubleAdder, and ID generator.
+  </Card>
+</CardGroup>

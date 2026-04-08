@@ -1,0 +1,255 @@
+---
+title: Fault tolerance
+description: Redisson handles Redis/Valkey failures through configurable command retries, jitter-backed reconnection, lock watchdog auto-renewal, and replica failover detection — all without changes to application code.
+---
+
+Redisson implements fault tolerance at three layers: the individual command, the connection, and the server node. Each layer has independent configuration so you can tune the trade-off between availability and latency for your workload.
+
+## Command retry
+
+When a command fails due to a network error or temporary server unavailability, Redisson retries the command automatically based on the following settings.
+
+### Retry settings
+
+**`timeout`**
+
+How long Redisson waits for a response after a command is successfully sent. The countdown starts the moment the command leaves the client. Default: `3000` ms.
+
+**`retryAttempts`**
+
+Maximum number of times Redisson retries a failed command before throwing an exception to the caller. Default: `4`.
+
+**`retryDelay`**
+
+The delay strategy applied between consecutive retry attempts. Default: `EqualJitterDelay(Duration.ofSeconds(1), Duration.ofSeconds(2))`.
+
+Available implementations:
+
+| Class | Description |
+|-------|-------------|
+| `EqualJitterDelay` | Introduces moderate randomness around a base delay, balancing stability and spread. |
+| `FullJitterDelay` | Applies full randomization to an exponential backoff — maximizes spread across retrying clients. |
+| `DecorrelatedJitterDelay` | Increases delay exponentially with randomness influenced by the previous backoff duration. Avoids synchronized retry storms. |
+| `ConstantDelay` | Returns the same fixed delay for every attempt. Predictable but may produce synchronized retries. |
+
+### Global configuration
+
+```java
+Config config = new Config();
+config.useSingleServer()
+      .setAddress("redis://127.0.0.1:6379")
+      .setTimeout(5000)
+      .setRetryAttempts(3)
+      .setRetryDelay(new EqualJitterDelay(Duration.ofSeconds(1), Duration.ofSeconds(2)));
+
+RedissonClient client = Redisson.create(config);
+```
+
+```yaml
+singleServerConfig:
+  address: "redis://127.0.0.1:6379"
+  timeout: 5000
+  retryAttempts: 3
+  retryDelay: !<org.redisson.config.EqualJitterDelay>
+    baseDelay: "PT1S"
+    maxDelay: "PT2S"
+```
+
+### Per-instance overrides
+
+Retry settings can be overridden for individual object instances without touching the global config. The override applies to every method called on that instance.
+
+```java
+// Global config: retryAttempts=3, timeout=5000ms
+RedissonClient client = Redisson.create(config);
+
+// This bucket uses the global settings
+RBucket<MyObject> defaultBucket = client.getBucket("myObject");
+
+// This bucket uses instance-level overrides
+RBucket<MyObject> customBucket = client.getBucket(
+        PlainOptions.name("myObject")
+                    .timeout(Duration.ofSeconds(3))
+                    .retryAttempts(2)
+                    .retryDelay(new FullJitterDelay(Duration.ofMillis(500), Duration.ofSeconds(1))));
+```
+
+<Tip>
+  Use per-instance overrides on critical paths (e.g., session validation) that
+  need tighter timeouts without affecting less time-sensitive operations that
+  can tolerate longer retries.
+</Tip>
+
+## Reconnection
+
+When a connection to a Redis/Valkey node breaks, Redisson attempts to reconnect automatically. The reconnection delay strategy is independent of the command retry delay.
+
+**`reconnectionDelay`**
+
+Default: `EqualJitterDelay(Duration.ofMillis(100), Duration.ofSeconds(10))`.
+
+The same four delay implementations available for `retryDelay` apply here. The equal-jitter default spreads reconnection attempts across a 100 ms–10 s window, preventing thundering-herd reconnects after a cluster restart.
+
+```yaml
+singleServerConfig:
+  address: "redis://127.0.0.1:6379"
+  reconnectionDelay: !<org.redisson.config.EqualJitterDelay>
+    baseDelay: "PT0.1S"
+    maxDelay: "PT10S"
+```
+
+## Replica (slave) failover
+
+Redisson can detect when a replica node is unavailable and stop routing reads to it until it recovers.
+
+### Detection settings
+
+**`failedSlaveNodeDetector`**
+
+Implements `org.redisson.client.FailedNodeDetector` to decide when a node should be marked failed. Default: `FailedConnectionDetector`.
+
+| Implementation | Marks node failed when… |
+|----------------|-------------------------|
+| `FailedConnectionDetector` | The node has continuous connection errors throughout the `checkInterval` window (default 180 000 ms). |
+| `FailedCommandsDetector` | The node accumulates `failedCommandsLimit` command errors within `checkInterval`. |
+| `FailedCommandsTimeoutDetector` | The node accumulates `failedCommandsLimit` command timeout errors within `checkInterval`. |
+
+**`failedSlaveReconnectionInterval`**
+
+How often Redisson attempts to reconnect to a node marked failed by `failedSlaveNodeDetector`. Once reconnection succeeds, the node is returned to the read pool.
+
+```yaml
+masterSlaveServersConfig:
+  masterAddress: "redis://127.0.0.1:6379"
+  slaveAddresses:
+    - "redis://127.0.0.1:6380"
+    - "redis://127.0.0.1:6381"
+  failedSlaveReconnectionInterval: 3000
+  failedSlaveNodeDetector: !<org.redisson.client.FailedCommandsDetector>
+    checkInterval: 60000
+    failedCommandsLimit: 10
+```
+
+## Distributed lock watchdog
+
+Redisson's distributed lock (`RLock`) automatically renews its TTL while the lock is held, preventing the lock from expiring under a long-running operation. This is called the *lock watchdog*.
+
+The watchdog runs in the background and renews the lock's lease before it expires. If the JVM process dies, the watchdog stops and the lock expires naturally after one lease period, allowing other nodes to acquire it.
+
+<Note>
+  The watchdog is active only when you acquire a lock **without** specifying an
+  explicit `leaseTime`. If you set `leaseTime`, Redisson treats it as a fixed
+  TTL and the watchdog does not run.
+</Note>
+
+```java
+RLock lock = client.getLock("myLock");
+
+// Watchdog is active — lease renews automatically every lockWatchdogTimeout/3 ms
+lock.lock();
+try {
+    // long-running operation — lock will not expire while this JVM is alive
+} finally {
+    lock.unlock();
+}
+
+// Watchdog is NOT active — lock expires after exactly 10 seconds regardless
+lock.lock(10, TimeUnit.SECONDS);
+```
+
+The watchdog renewal interval is controlled by `lockWatchdogTimeout` in the global config (default: 30 000 ms). The lock is renewed every `lockWatchdogTimeout / 3` milliseconds.
+
+```yaml
+lockWatchdogTimeout: 30000   # ms; lock TTL set to this value, renewed every 10 000 ms
+```
+
+## Read mode for replicas
+
+When using master–slave or cluster topologies, you can distribute reads across replicas to reduce load on the master.
+
+| `ReadMode` | Description |
+|------------|-------------|
+| `MASTER` | All reads go to the master. Strongly consistent. |
+| `SLAVE` | All reads go to replicas. May return slightly stale data during replication lag. |
+| `MASTER_SLAVE` | Reads are load-balanced between master and all replicas. |
+
+```yaml
+masterSlaveServersConfig:
+  masterAddress: "redis://127.0.0.1:6379"
+  slaveAddresses:
+    - "redis://127.0.0.1:6380"
+  readMode: "SLAVE"
+```
+
+## Subscription mode for pub/sub
+
+Pub/sub subscriptions can be pinned to replicas to offload publish-subscribe processing from the master.
+
+| `SubscriptionMode` | Description |
+|-------------------|-------------|
+| `MASTER` | Subscriptions connect to the master node. |
+| `SLAVE` | Subscriptions connect to replica nodes. |
+
+```yaml
+masterSlaveServersConfig:
+  masterAddress: "redis://127.0.0.1:6379"
+  slaveAddresses:
+    - "redis://127.0.0.1:6380"
+  readMode: "SLAVE"
+  subscriptionMode: "SLAVE"
+```
+
+## Resilience-focused configuration reference
+
+The following settings have the greatest impact on resilience. They apply under the relevant server config block (`singleServerConfig`, `masterSlaveServersConfig`, `clusterServersConfig`, etc.).
+
+```yaml
+singleServerConfig:
+  address: "redis://127.0.0.1:6379"
+
+  # Command-level resilience
+  timeout: 3000                        # ms to wait for a server response
+  retryAttempts: 4                     # retries before raising an exception
+  retryDelay: !<org.redisson.config.EqualJitterDelay>
+    baseDelay: "PT1S"
+    maxDelay: "PT2S"
+
+  # Connection-level resilience
+  reconnectionDelay: !<org.redisson.config.EqualJitterDelay>
+    baseDelay: "PT0.1S"
+    maxDelay: "PT10S"
+  connectTimeout: 10000                # ms to establish a new TCP connection
+  connectionPoolSize: 64               # max connections in the pool
+  connectionMinimumIdleSize: 24        # connections kept ready at all times
+
+  # Keep-alive / health checks
+  keepAlive: true                      # enable TCP keep-alive on connections
+  pingConnectionInterval: 30000        # ms between periodic PING health checks (0 = disabled)
+
+# Lock watchdog (global setting, not per-server)
+lockWatchdogTimeout: 30000
+```
+
+<Warning>
+  Setting `retryAttempts` too high on write commands that are not idempotent
+  (such as `INCR` or `LPUSH`) can cause duplicate side effects if the command
+  succeeded on the server but the response was lost. Prefer idempotent patterns
+  or wrap non-idempotent commands in Lua scripts where possible.
+</Warning>
+
+## Error handling best practices
+
+- **Catch `RedisException`** as the base class for all Redisson runtime errors. More specific subtypes (`RedisConnectionException`, `RedisTimeoutException`) allow targeted handling.
+- **Use `RFuture.whenComplete`** in async code to handle both success and failure in one place rather than relying on uncaught exception propagation.
+- **Set a sensible `timeout`** relative to your SLA. If your endpoint must respond in 200 ms, a 3-second command timeout is too generous — it will exhaust its retries well past the SLA.
+- **Monitor `operations.total-failed`** via Micrometer to detect elevated error rates before they surface as user-facing failures.
+- **Enable `pingConnectionInterval`** in environments where load balancers silently drop idle connections. This ensures Redisson detects and replaces broken connections proactively.
+
+<Columns cols={2}>
+  <Card title="Observability" icon="chart-line" href="/advanced/observability">
+    Metrics for operations, latency, and connection pool health.
+  </Card>
+  <Card title="API models" icon="layers" href="/advanced/api-models">
+    Async RFuture patterns for non-blocking error handling.
+  </Card>
+</Columns>

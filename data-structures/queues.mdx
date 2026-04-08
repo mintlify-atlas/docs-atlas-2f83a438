@@ -1,0 +1,827 @@
+---
+title: "Distributed Queues"
+description: "Redisson distributed queue types: Queue, Deque, BlockingQueue, BlockingDeque, PriorityQueue, DelayedQueue, TransferQueue, RingBuffer, Stream, and Reliable Queue."
+---
+
+Redisson provides distributed implementations of all standard Java queue interfaces backed by Redis or Valkey. All objects are thread-safe and support Sync, Async, Reactive (Project Reactor), and RxJava3 programming models.
+
+<Note>
+  For production workloads requiring message acknowledgments, visibility timeouts, delivery guarantees, and Dead Letter Queue support, use the [Reliable Queue](#reliable-queue). The simpler queue types (`RQueue`, `RBlockingQueue`, etc.) lack these reliability features.
+</Note>
+
+---
+
+## Reliable Queue (RReliableQueue)
+
+<Note>
+  This feature is available only in [Redisson PRO](https://redisson.pro/feature-comparison.html).
+</Note>
+
+[`RReliableQueue`](https://www.javadoc.io/doc/org.redisson/redisson/latest/org/redisson/api/RReliableQueue.html) is a FIFO queue built on top of Redis/Valkey Streams that provides robust message processing, acknowledgment mechanisms, and advanced queue management. Fully thread-safe.
+
+Key features include: message acknowledgment (ACK/NACK), visibility timeouts, delivery limits, Dead Letter Queue (DLQ), message priorities, delays, deduplication, size limits, bulk operations, synchronous replication, and event listeners.
+
+### Configuration
+
+Queue-level settings can be changed at runtime:
+
+<Tabs>
+  <Tab title="Sync">
+    ```java
+    RReliableQueue<MyObject> rq = redisson.getReliableQueue("myqueue");
+
+    // Apply config (overrides any previous config)
+    rq.setConfig(QueueConfig.defaults()
+        .deliveryLimit(4)
+        .visibilityTimeout(Duration.ofSeconds(60))
+        .timeToLive(Duration.ofDays(1))
+        .deadLetterQueueName("myqueue-dlq")
+        .maxSize(1000));
+
+    // Apply only if no config exists yet
+    rq.setConfigIfAbsent(QueueConfig.defaults()
+        .deliveryLimit(4)
+        .visibilityTimeout(Duration.ofSeconds(60)));
+    ```
+  </Tab>
+  <Tab title="Async">
+    ```java
+    RReliableQueueAsync<MyObject> rq = redisson.getReliableQueue("myqueue");
+
+    RFuture<Void> sf = rq.setConfigAsync(QueueConfig.defaults()
+        .deliveryLimit(4)
+        .visibilityTimeout(Duration.ofSeconds(60)));
+
+    RFuture<Boolean> sif = rq.setConfigIfAbsentAsync(QueueConfig.defaults()
+        .deliveryLimit(4));
+    ```
+  </Tab>
+  <Tab title="Reactive">
+    ```java
+    RedissonReactiveClient redisson = redissonClient.reactive();
+    RReliableQueueReactive<MyObject> rq = redisson.getReliableQueue("myqueue");
+
+    Mono<Void> sf = rq.setConfig(QueueConfig.defaults()
+        .deliveryLimit(4)
+        .visibilityTimeout(Duration.ofSeconds(60)));
+    ```
+  </Tab>
+  <Tab title="RxJava3">
+    ```java
+    RedissonRxClient redisson = redissonClient.rxJava();
+    RReliableQueueRx<MyObject> rq = redisson.getReliableQueue("myqueue");
+
+    Completable sf = rq.setConfig(QueueConfig.defaults()
+        .deliveryLimit(4)
+        .visibilityTimeout(Duration.ofSeconds(60)));
+    ```
+  </Tab>
+</Tabs>
+
+### Adding Messages
+
+<Tabs>
+  <Tab title="Sync">
+    ```java
+    RReliableQueue<MyObject> rq = redisson.getReliableQueue("myqueue");
+
+    MyObject data = new MyObject();
+
+    // Single message with options
+    Message<MyObject> msg = rq.add(QueueAddArgs.messages(
+        MessageArgs.payload(data)
+            .deliveryLimit(10)
+            .timeToLive(Duration.ofDays(1))
+            .header("key1", new MyDataValue())
+            .delay(Duration.ofSeconds(45))
+            .priority(3)
+            .deduplicationById("myid", Duration.ofHours(23))));
+
+    String id = msg.getId();
+    MyObject payload = msg.getPayload();
+
+    // Batch add
+    List<Message<MyObject>> msgs = rq.addMany(QueueAddArgs.messages(
+        MessageArgs.payload(data1),
+        MessageArgs.payload(data2),
+        MessageArgs.payload(data3)));
+    ```
+  </Tab>
+  <Tab title="Async">
+    ```java
+    RReliableQueueAsync<MyObject> rq = redisson.getReliableQueue("myqueue");
+
+    RFuture<Message<MyObject>> msg = rq.addAsync(QueueAddArgs.messages(
+        MessageArgs.payload(data)
+            .deliveryLimit(10)
+            .delay(Duration.ofSeconds(45))
+            .priority(3)));
+
+    RFuture<List<Message<MyObject>>> msgs = rq.addManyAsync(QueueAddArgs.messages(
+        MessageArgs.payload(data1),
+        MessageArgs.payload(data2)));
+    ```
+  </Tab>
+  <Tab title="Reactive">
+    ```java
+    RedissonReactiveClient redisson = redissonClient.reactive();
+    RReliableQueueReactive<MyObject> rq = redisson.getReliableQueue("myqueue");
+
+    Mono<Message<MyObject>> msg = rq.add(QueueAddArgs.messages(
+        MessageArgs.payload(data)
+            .deliveryLimit(10)
+            .priority(3)));
+    ```
+  </Tab>
+  <Tab title="RxJava3">
+    ```java
+    RedissonRxClient redisson = redissonClient.rxJava();
+    RReliableQueueRx<MyObject> rq = redisson.getReliableQueue("myqueue");
+
+    Maybe<Message<MyObject>> msg = rq.add(QueueAddArgs.messages(
+        MessageArgs.payload(data)
+            .deliveryLimit(10)
+            .priority(3)));
+    ```
+  </Tab>
+</Tabs>
+
+### Polling Messages
+
+<Tabs>
+  <Tab title="Sync">
+    ```java
+    RReliableQueue<MyObject> rq = redisson.getReliableQueue("myqueue");
+
+    // Short poll (returns immediately)
+    Message<MyObject> msg = rq.poll(QueuePollArgs.defaults()
+        .visibility(Duration.ofSeconds(10))
+        .acknowledgeMode(AcknowledgeMode.MANUAL));
+
+    // Long poll (waits up to timeout for a message)
+    Message<MyObject> msgLong = rq.poll(QueuePollArgs.defaults()
+        .visibility(Duration.ofSeconds(10))
+        .acknowledgeMode(AcknowledgeMode.AUTO)
+        .timeout(Duration.ofSeconds(140)));
+
+    // Batch poll
+    List<Message<MyObject>> msgs = rq.pollMany(QueuePollArgs.defaults()
+        .acknowledgeMode(AcknowledgeMode.AUTO)
+        .count(10));
+    ```
+  </Tab>
+  <Tab title="Async">
+    ```java
+    RReliableQueueAsync<MyObject> rq = redisson.getReliableQueue("myqueue");
+
+    RFuture<Message<MyObject>> msg = rq.pollAsync(QueuePollArgs.defaults()
+        .visibility(Duration.ofSeconds(10))
+        .acknowledgeMode(AcknowledgeMode.MANUAL));
+
+    RFuture<List<Message<MyObject>>> msgs = rq.pollManyAsync(QueuePollArgs.defaults()
+        .count(10)
+        .acknowledgeMode(AcknowledgeMode.AUTO));
+    ```
+  </Tab>
+  <Tab title="Reactive">
+    ```java
+    RedissonReactiveClient redisson = redissonClient.reactive();
+    RReliableQueueReactive<MyObject> rq = redisson.getReliableQueue("myqueue");
+
+    Mono<Message<MyObject>> msg = rq.poll(QueuePollArgs.defaults()
+        .visibility(Duration.ofSeconds(10))
+        .acknowledgeMode(AcknowledgeMode.MANUAL));
+    ```
+  </Tab>
+  <Tab title="RxJava3">
+    ```java
+    RedissonRxClient redisson = redissonClient.rxJava();
+    RReliableQueueRx<MyObject> rq = redisson.getReliableQueue("myqueue");
+
+    Maybe<Message<MyObject>> msg = rq.poll(QueuePollArgs.defaults()
+        .visibility(Duration.ofSeconds(10))
+        .acknowledgeMode(AcknowledgeMode.MANUAL));
+    ```
+  </Tab>
+</Tabs>
+
+### Acknowledging Messages
+
+```java
+RReliableQueue<MyObject> rq = redisson.getReliableQueue("myqueue");
+
+// Positive acknowledgment (message deleted)
+rq.acknowledge(QueueAckArgs.ids(msg.getId()));
+
+// Negative acknowledgment — mark as failed (will be redelivered after delay)
+rq.negativeAcknowledge(QueueNegativeAckArgs
+    .failed(msg.getId())
+    .delay(Duration.ofSeconds(17)));
+
+// Negative acknowledgment — mark as rejected (moved to DLQ if configured)
+rq.negativeAcknowledge(QueueNegativeAckArgs.rejected(msg.getId()));
+```
+
+### Dead-Letter Queue (DLQ)
+
+Messages that exceed the delivery limit or are explicitly rejected are moved to the DLQ for later inspection or reprocessing.
+
+```java
+RReliableQueue<Integer> rq = redisson.getReliableQueue("myqueue");
+
+// Configure DLQ
+rq.setConfig(QueueConfig.defaults()
+    .deadLetterQueueName("myqueue-dlq"));
+
+// Access DLQ
+RReliableQueue<Integer> dlq = redisson.getReliableQueue("myqueue-dlq");
+List<Message<Integer>> deadMessages = dlq.listAll();
+
+// Move messages from DLQ back to source queue
+dlq.move(QueueMoveArgs.move()
+    .count(10)
+    .destination("myqueue"));
+
+// Get all source queue names for a DLQ
+Set<String> sources = dlq.getDeadLetterQueueSources();
+```
+
+### Durability and Synchronous Replication
+
+Each queue operation can be configured with synchronous replication to ensure durability:
+
+```java
+RReliableQueue<MyObject> rq = redisson.getReliableQueue("test");
+
+// ACK_AOF: wait until persisted to memory AND AOF on primary and replicas (Redis 7.2+)
+rq.add(QueueAddArgs.messages(MessageArgs.payload(data))
+    .syncMode(SyncMode.ACK_AOF)
+    .syncTimeout(Duration.ofSeconds(15))
+    .syncFailureMode(SyncFailureMode.LOG_WARNING));
+
+// ACK: wait until replicas acknowledge write in memory
+rq.poll(QueuePollArgs.defaults()
+    .syncMode(SyncMode.ACK)
+    .syncTimeout(Duration.ofSeconds(10))
+    .syncFailureMode(SyncFailureMode.THROW_EXCEPTION));
+```
+
+### Listeners
+
+```java
+RReliableQueue<MyObject> queue = redisson.getReliableQueue("myqueue");
+
+String listenerId = queue.addListener(new AddedEventListener() {
+    @Override
+    public void onAdded(List<String> ids) {
+        // message added
+    }
+});
+
+queue.removeListener(listenerId);
+```
+
+Available listeners: `AddedEventListener`, `PolledEventListener`, `RemovedEventListener`, `AcknowledgedEventListener`, `NegativelyAcknowledgedEventListener`, `ConfigEventListener`, `DisabledOperationEventListener`, `EnabledOperationEventListener`, `FullEventListener`.
+
+---
+
+## Queue (RQueue)
+
+[`RQueue`](https://static.javadoc.io/org.redisson/redisson/latest/org/redisson/api/RQueue.html) implements `java.util.Queue` — a simple unbounded FIFO queue.
+
+<Tabs>
+  <Tab title="Sync">
+    ```java
+    RQueue<SomeObject> queue = redisson.getQueue("anyQueue");
+
+    queue.add(new SomeObject());
+
+    SomeObject obj = queue.peek();
+    SomeObject someObj = queue.poll();
+    ```
+  </Tab>
+  <Tab title="Async">
+    ```java
+    RQueueAsync<SomeObject> queue = redisson.getQueue("anyQueue");
+
+    RFuture<Boolean> af = queue.addAsync(new SomeObject());
+    RFuture<SomeObject> peekF = queue.peekAsync();
+    RFuture<SomeObject> pollF = queue.pollAsync();
+    ```
+  </Tab>
+  <Tab title="Reactive">
+    ```java
+    RedissonReactiveClient redissonReactive = redisson.reactive();
+    RQueueReactive<SomeObject> queue = redissonReactive.getQueue("anyQueue");
+
+    Mono<Boolean> af = queue.add(new SomeObject());
+    Mono<SomeObject> peekMono = queue.peek();
+    Mono<SomeObject> pollMono = queue.poll();
+    ```
+  </Tab>
+  <Tab title="RxJava3">
+    ```java
+    RedissonRxClient redissonRx = redisson.rxJava();
+    RQueueRx<SomeObject> queue = redissonRx.getQueue("anyQueue");
+
+    Single<Boolean> af = queue.add(new SomeObject());
+    Maybe<SomeObject> peekRx = queue.peek();
+    Maybe<SomeObject> pollRx = queue.poll();
+    ```
+  </Tab>
+</Tabs>
+
+---
+
+## Deque (RDeque)
+
+[`RDeque`](https://static.javadoc.io/org.redisson/redisson/latest/org/redisson/api/RDeque.html) implements `java.util.Deque` — a double-ended queue supporting insertion and removal at both ends.
+
+<Tabs>
+  <Tab title="Sync">
+    ```java
+    RDeque<SomeObject> deque = redisson.getDeque("anyDeque");
+
+    deque.addFirst(new SomeObject());
+    deque.addLast(new SomeObject());
+
+    SomeObject obj = deque.removeFirst();
+    SomeObject someObj = deque.removeLast();
+    ```
+  </Tab>
+  <Tab title="Async">
+    ```java
+    RDequeAsync<SomeObject> deque = redisson.getDeque("anyDeque");
+
+    RFuture<Boolean> addFirstF = deque.addFirstAsync(new SomeObject());
+    RFuture<Boolean> addLastF = deque.addLastAsync(new SomeObject());
+
+    RFuture<SomeObject> removeFirstF = deque.removeFirstAsync();
+    RFuture<SomeObject> removeLastF = deque.removeLastAsync();
+    ```
+  </Tab>
+  <Tab title="Reactive">
+    ```java
+    RedissonReactiveClient redissonReactive = redisson.reactive();
+    RDequeReactive<SomeObject> deque = redissonReactive.getDeque("anyDeque");
+
+    Mono<Boolean> addFirstMono = deque.addFirst(new SomeObject());
+    Mono<Boolean> addLastMono = deque.addLast(new SomeObject());
+
+    Mono<SomeObject> removeFirstMono = deque.removeFirst();
+    Mono<SomeObject> removeLastMono = deque.removeLast();
+    ```
+  </Tab>
+  <Tab title="RxJava3">
+    ```java
+    RedissonRxClient redissonRx = redisson.rxJava();
+    RDequeRx<SomeObject> deque = redissonRx.getDeque("anyDeque");
+
+    Single<Boolean> addFirstRx = deque.addFirst(new SomeObject());
+    Maybe<SomeObject> removeFirstRx = deque.removeFirst();
+    Maybe<SomeObject> removeLastRx = deque.removeLast();
+    ```
+  </Tab>
+</Tabs>
+
+---
+
+## Blocking Queue (RBlockingQueue)
+
+[`RBlockingQueue`](https://static.javadoc.io/org.redisson/redisson/latest/org/redisson/api/RBlockingQueue.html) implements `java.util.concurrent.BlockingQueue`. Supports blocking `take`/`poll` with timeout.
+
+<Note>
+  `poll`, `pollFromAny`, `pollLastAndOfferFirstTo`, and `take` methods are resubscribed automatically during reconnection or failover.
+</Note>
+
+<Tabs>
+  <Tab title="Sync">
+    ```java
+    RBlockingQueue<SomeObject> queue = redisson.getBlockingQueue("anyQueue");
+
+    queue.offer(new SomeObject());
+    SomeObject obj = queue.peek();
+
+    SomeObject obj2 = queue.poll();
+    SomeObject obj3 = queue.poll(10, TimeUnit.MINUTES); // blocking with timeout
+    ```
+  </Tab>
+  <Tab title="Async">
+    ```java
+    RBlockingQueueAsync<SomeObject> queue = redisson.getBlockingQueue("anyQueue");
+
+    RFuture<Boolean> offerF = queue.offerAsync(new SomeObject());
+    RFuture<SomeObject> peekF = queue.peekAsync();
+    RFuture<SomeObject> pollF = queue.pollAsync();
+    RFuture<SomeObject> pollTimeoutF = queue.pollAsync(10, TimeUnit.MINUTES);
+    ```
+  </Tab>
+  <Tab title="Reactive">
+    ```java
+    RedissonReactiveClient redissonReactive = redisson.reactive();
+    RBlockingQueueReactive<SomeObject> queue = redissonReactive.getBlockingQueue("anyQueue");
+
+    Mono<Boolean> offerMono = queue.offer(new SomeObject());
+    Mono<SomeObject> pollMono = queue.poll();
+    Mono<SomeObject> pollTimeoutMono = queue.poll(10, TimeUnit.MINUTES);
+    ```
+  </Tab>
+  <Tab title="RxJava3">
+    ```java
+    RedissonRxClient redissonRx = redisson.rxJava();
+    RBlockingQueueRx<SomeObject> queue = redissonRx.getBlockingQueue("anyQueue");
+
+    Single<Boolean> offerRx = queue.offer(new SomeObject());
+    Maybe<SomeObject> pollRx = queue.poll();
+    Maybe<SomeObject> pollTimeoutRx = queue.poll(10, TimeUnit.MINUTES);
+    ```
+  </Tab>
+</Tabs>
+
+---
+
+## Blocking Deque (RBlockingDeque)
+
+[`RBlockingDeque`](https://static.javadoc.io/org.redisson/redisson/latest/org/redisson/api/RBlockingDeque.html) implements `java.util.concurrent.BlockingDeque`. Supports blocking operations at both ends.
+
+<Tabs>
+  <Tab title="Sync">
+    ```java
+    RBlockingDeque<Integer> deque = redisson.getBlockingDeque("anyDeque");
+
+    deque.putFirst(1);
+    deque.putLast(2);
+
+    Integer firstValue = deque.takeFirst();
+    Integer lastValue = deque.takeLast();
+
+    Integer firstTimeout = deque.pollFirst(10, TimeUnit.MINUTES);
+    Integer lastTimeout = deque.pollLast(3, TimeUnit.MINUTES);
+    ```
+  </Tab>
+  <Tab title="Async">
+    ```java
+    RBlockingDequeAsync<Integer> deque = redisson.getBlockingDeque("anyDeque");
+
+    RFuture<Void> putFirstF = deque.putFirstAsync(1);
+    RFuture<Void> putLastF = deque.putLastAsync(2);
+
+    RFuture<Integer> takeFirstF = deque.takeFirstAsync();
+    RFuture<Integer> takeLastF = deque.takeLastAsync();
+    ```
+  </Tab>
+  <Tab title="Reactive">
+    ```java
+    RedissonReactiveClient redissonReactive = redisson.reactive();
+    RBlockingDequeReactive<Integer> deque = redissonReactive.getBlockingDeque("anyDeque");
+
+    Mono<Void> putFirstMono = deque.putFirst(1);
+    Mono<Integer> takeFirstMono = deque.takeFirst();
+    Mono<Integer> pollFirstMono = deque.pollFirst(10, TimeUnit.MINUTES);
+    ```
+  </Tab>
+  <Tab title="RxJava3">
+    ```java
+    RedissonRxClient redissonRx = redisson.rxJava();
+    RBlockingDequeRx<Integer> deque = redissonRx.getBlockingDeque("anyDeque");
+
+    Completable putFirstRx = deque.putFirst(1);
+    Single<Integer> takeFirstRx = deque.takeFirst();
+    Maybe<Integer> pollFirstRx = deque.pollFirst(10, TimeUnit.MINUTES);
+    ```
+  </Tab>
+</Tabs>
+
+---
+
+## Priority Queue (RPriorityQueue)
+
+[`RPriorityQueue`](https://static.javadoc.io/org.redisson/redisson/latest/org/redisson/api/RPriorityQueue.html) implements `java.util.Queue`. Elements are ordered by natural order (`Comparable`) or a custom `Comparator` set via `trySetComparator()`.
+
+<Note>
+  For production use with priority support, prefer `RReliableQueue` which provides message priorities alongside acknowledgments, delivery guarantees, and more.
+</Note>
+
+```java
+public class Entry implements Comparable<Entry>, Serializable {
+    private String key;
+    private Integer value;
+
+    public Entry(String key, Integer value) {
+        this.key = key;
+        this.value = value;
+    }
+
+    @Override
+    public int compareTo(Entry o) {
+        return key.compareTo(o.key);
+    }
+}
+
+RPriorityQueue<Entry> queue = redisson.getPriorityQueue("anyQueue");
+queue.add(new Entry("b", 1));
+queue.add(new Entry("c", 1));
+queue.add(new Entry("a", 1));
+
+Entry e1 = queue.poll(); // Entry [a:1]
+Entry e2 = queue.poll(); // Entry [b:1]
+Entry e3 = queue.poll(); // Entry [c:1]
+```
+
+---
+
+## Priority Deque (RPriorityDeque)
+
+[`RPriorityDeque`](https://static.javadoc.io/org.redisson/redisson/latest/org/redisson/api/RPriorityDeque.html) implements `java.util.Deque`. Elements are sorted by natural order or a custom `Comparator`.
+
+```java
+RPriorityDeque<Entry> queue = redisson.getPriorityDeque("anyQueue");
+queue.add(new Entry("b", 1));
+queue.add(new Entry("c", 1));
+queue.add(new Entry("a", 1));
+
+Entry first = queue.pollFirst(); // Entry [a:1]
+Entry last = queue.pollLast();   // Entry [c:1]
+```
+
+---
+
+## Priority Blocking Queue (RPriorityBlockingQueue)
+
+[`RPriorityBlockingQueue`](https://static.javadoc.io/org.redisson/redisson/latest/org/redisson/api/RPriorityBlockingQueue.html) is similar to `java.util.concurrent.PriorityBlockingQueue`. Elements are sorted by natural order or a custom `Comparator`. `poll`, `pollLastAndOfferFirstTo`, and `take` are resubscribed automatically during reconnection or failover.
+
+```java
+RPriorityBlockingQueue<Entry> queue = redisson.getPriorityBlockingQueue("anyQueue");
+queue.add(new Entry("b", 1));
+queue.add(new Entry("c", 1));
+queue.add(new Entry("a", 1));
+
+Entry e = queue.take(); // blocks until an element is available; returns Entry [a:1]
+```
+
+---
+
+## Priority Blocking Deque (RPriorityBlockingDeque)
+
+[`RPriorityBlockingDeque`](https://static.javadoc.io/org.redisson/redisson/latest/org/redisson/api/RPriorityBlockingDeque.html) implements `java.util.concurrent.BlockingDeque`. Elements are ordered by natural order or a custom `Comparator`. `poll`, `pollLastAndOfferFirstTo`, and `take` are resubscribed automatically during reconnection.
+
+```java
+RPriorityBlockingDeque<Entry> deque = redisson.getPriorityBlockingDeque("anyQueue");
+deque.add(new Entry("b", 1));
+deque.add(new Entry("a", 1));
+deque.add(new Entry("c", 1));
+
+Entry first = deque.takeFirst(); // Entry [a:1]
+Entry last = deque.takeLast();   // Entry [c:1]
+```
+
+---
+
+## Delayed Queue (RDelayedQueue)
+
+<Warning>
+  `RDelayedQueue` is deprecated. It is superseded by [Reliable Queue](#reliable-queue) with the `delay` message setting.
+</Warning>
+
+---
+
+## Bounded Blocking Queue (RBoundedBlockingQueue)
+
+<Warning>
+  `RBoundedBlockingQueue` is deprecated. It is superseded by [Reliable Queue](#reliable-queue) with the `maxSize` queue setting.
+</Warning>
+
+---
+
+## Transfer Queue (RTransferQueue)
+
+[`RTransferQueue`](https://www.javadoc.io/doc/org.redisson/redisson/latest/org/redisson/api/RTransferQueue.html) implements `java.util.concurrent.TransferQueue`. The `transfer` methods block until the value is handed off directly to a consumer. `poll` and `take` are resubscribed automatically during reconnection or failover.
+
+<Tabs>
+  <Tab title="Sync">
+    ```java
+    RTransferQueue<String> queue = redisson.getTransferQueue("myTransferQueue");
+
+    // Producer — blocks until a consumer picks up the message
+    queue.transfer("data");
+    queue.tryTransfer("data");
+    queue.tryTransfer("data", 10, TimeUnit.SECONDS);
+
+    // Consumer — in another thread or JVM
+    queue.take();
+    queue.poll();
+    ```
+  </Tab>
+  <Tab title="Async">
+    ```java
+    RTransferQueue<String> queue = redisson.getTransferQueue("myTransferQueue");
+
+    RFuture<Void> future = queue.transferAsync("data");
+    RFuture<Boolean> futureTry = queue.tryTransferAsync("data");
+    RFuture<Boolean> futureTryTimeout = queue.tryTransferAsync("data", 10, TimeUnit.SECONDS);
+
+    // Consumer
+    RFuture<String> futureTake = queue.takeAsync();
+    RFuture<String> futurePoll = queue.pollAsync();
+    ```
+  </Tab>
+  <Tab title="Reactive">
+    ```java
+    RedissonReactiveClient redisson = redissonClient.reactive();
+    RTransferQueueReactive<String> queue = redisson.getTransferQueue("myTransferQueue");
+
+    Mono<Void> mono = queue.transfer("data");
+    Mono<Boolean> monoTry = queue.tryTransfer("data");
+    Mono<Boolean> monoTryTimeout = queue.tryTransfer("data", 10, TimeUnit.SECONDS);
+
+    // Consumer
+    Mono<String> monoTake = queue.take();
+    Mono<String> monoPoll = queue.poll();
+    ```
+  </Tab>
+  <Tab title="RxJava3">
+    ```java
+    RedissonRxClient redisson = redissonClient.rxJava();
+    RTransferQueueRx<String> queue = redisson.getTransferQueue("myTransferQueue");
+
+    Completable res = queue.transfer("data");
+    Single<Boolean> resTry = queue.tryTransfer("data");
+    Single<Boolean> resTryTimeout = queue.tryTransfer("data", 10, TimeUnit.SECONDS);
+
+    // Consumer
+    Single<String> resTake = queue.take();
+    Maybe<String> resPoll = queue.poll();
+    ```
+  </Tab>
+</Tabs>
+
+---
+
+## Ring Buffer (RRingBuffer)
+
+[`RRingBuffer`](https://www.javadoc.io/doc/org.redisson/redisson/latest/org/redisson/api/RRingBuffer.html) implements `java.util.Queue`. When the buffer is full, the oldest element at the head is evicted to make room for the new one. Must be initialized with capacity via `trySetCapacity()`.
+
+<Tabs>
+  <Tab title="Sync">
+    ```java
+    RRingBuffer<Integer> buffer = redisson.getRingBuffer("test");
+    buffer.trySetCapacity(4);
+
+    buffer.add(1);
+    buffer.add(2);
+    buffer.add(3);
+    buffer.add(4);
+    buffer.add(5); // evicts 1
+    buffer.add(6); // evicts 2
+    // Buffer now contains: [3, 4, 5, 6]
+    ```
+  </Tab>
+  <Tab title="Async">
+    ```java
+    RRingBuffer<Integer> buffer = redisson.getRingBuffer("test");
+    RFuture<Boolean> capacityFuture = buffer.trySetCapacityAsync(4);
+
+    RFuture<Boolean> addFuture1 = buffer.addAsync(1);
+    RFuture<Boolean> addFuture2 = buffer.addAsync(2);
+    RFuture<Boolean> addFuture3 = buffer.addAsync(3);
+    RFuture<Boolean> addFuture4 = buffer.addAsync(4);
+    RFuture<Boolean> addFuture5 = buffer.addAsync(5);
+    ```
+  </Tab>
+  <Tab title="Reactive">
+    ```java
+    RedissonReactiveClient redisson = redissonClient.reactive();
+    RRingBufferReactive<Integer> buffer = redisson.getRingBuffer("test");
+
+    Mono<Boolean> capacityMono = buffer.trySetCapacity(4);
+    Mono<Boolean> addMono1 = buffer.add(1);
+    Mono<Boolean> addMono2 = buffer.add(2);
+    ```
+  </Tab>
+  <Tab title="RxJava3">
+    ```java
+    RedissonRxClient redisson = redissonClient.rxJava();
+    RRingBufferRx<Integer> buffer = redisson.getRingBuffer("test");
+
+    Single<Boolean> capacityRx = buffer.trySetCapacity(4);
+    Single<Boolean> addRx1 = buffer.add(1);
+    Single<Boolean> addRx2 = buffer.add(2);
+    ```
+  </Tab>
+</Tabs>
+
+---
+
+## Stream (RStream)
+
+[`RStream`](https://static.javadoc.io/org.redisson/redisson/latest/org/redisson/api/RStream.html) wraps the Redis Streams data type. Supports consumer groups, acknowledgment, pending entry inspection, and message claiming. This object is thread-safe.
+
+<Tabs>
+  <Tab title="Sync">
+    ```java
+    RStream<String, String> stream = redisson.getStream("test");
+
+    // Add entry and create consumer group from that point
+    StreamMessageId sm = stream.add(StreamAddArgs.entry("0", "0"));
+    stream.createGroup("testGroup");
+
+    // Add more entries
+    StreamMessageId id1 = stream.add(StreamAddArgs.entry("1", "1"));
+    StreamMessageId id2 = stream.add(StreamAddArgs.entry("2", "2"));
+
+    // Read new entries as consumer1 in testGroup
+    Map<StreamMessageId, Map<String, String>> group =
+        stream.readGroup("testGroup", "consumer1", StreamReadGroupArgs.neverDelivered());
+
+    // Inspect pending (unacknowledged) entries
+    Map<StreamMessageId, Map<String, String>> pendingData =
+        stream.pendingRange("testGroup", "consumer1",
+                            StreamMessageId.MIN, StreamMessageId.MAX, 100);
+
+    // Claim entries for consumer2 (steal from consumer1 if idle > 1ms)
+    List<StreamMessageId> transferred =
+        stream.fastClaim("testGroup", "consumer2", 1, TimeUnit.MILLISECONDS, id1, id2);
+
+    // Acknowledge processed entries
+    long ackCount = stream.ack("testGroup", id1, id2);
+    ```
+  </Tab>
+  <Tab title="Async">
+    ```java
+    RStream<String, String> stream = redisson.getStream("test");
+
+    RFuture<StreamMessageId> smFuture = stream.addAsync(StreamAddArgs.entry("0", "0"));
+    RFuture<Void> groupFuture = stream.createGroupAsync("testGroup");
+
+    RFuture<StreamMessageId> id1Future = stream.addAsync(StreamAddArgs.entry("1", "1"));
+    RFuture<StreamMessageId> id2Future = stream.addAsync(StreamAddArgs.entry("2", "2"));
+
+    RFuture<Map<StreamMessageId, Map<String, String>>> groupResult =
+        stream.readGroupAsync("testGroup", "consumer1", StreamReadGroupArgs.neverDelivered());
+
+    RFuture<Long> ackFuture = stream.ackAsync("testGroup", id1Future.get(), id2Future.get());
+    ```
+  </Tab>
+  <Tab title="Reactive">
+    ```java
+    RedissonReactiveClient redisson = redissonClient.reactive();
+    RStreamReactive<String, String> stream = redisson.getStream("test");
+
+    Mono<StreamMessageId> smMono = stream.add(StreamAddArgs.entry("0", "0"));
+    Mono<Void> groupMono = stream.createGroup("testGroup");
+
+    Mono<StreamMessageId> id1Mono = stream.add(StreamAddArgs.entry("1", "1"));
+
+    Mono<Map<StreamMessageId, Map<String, String>>> groupResult =
+        stream.readGroup("testGroup", "consumer1", StreamReadGroupArgs.neverDelivered());
+
+    Mono<Long> ackMono = stream.ack("testGroup", id1);
+    ```
+  </Tab>
+  <Tab title="RxJava3">
+    ```java
+    RedissonRxClient redisson = redissonClient.rxJava();
+    RStreamRx<String, String> stream = redisson.getStream("test");
+
+    Single<StreamMessageId> smRx = stream.add(StreamAddArgs.entry("0", "0"));
+    Completable groupRx = stream.createGroup("testGroup");
+
+    Single<StreamMessageId> id1Rx = stream.add(StreamAddArgs.entry("1", "1"));
+
+    Single<Map<StreamMessageId, Map<String, String>>> groupRx2 =
+        stream.readGroup("testGroup", "consumer1", StreamReadGroupArgs.neverDelivered());
+
+    Single<Long> ackRx = stream.ack("testGroup", id1);
+    ```
+  </Tab>
+</Tabs>
+
+### Stream Listeners
+
+| Listener | Event | `notify-keyspace-events` |
+|---|---|---|
+| `StreamAddListener` | Entry added | `Et` |
+| `StreamRemoveListener` | Entry removed | `Et` |
+| `StreamCreateGroupListener` | Group created | `Et` |
+| `StreamRemoveGroupListener` | Group removed | `Et` |
+| `StreamCreateConsumerListener` | Consumer created | `Et` |
+| `StreamRemoveConsumerListener` | Consumer removed | `Et` |
+| `StreamTrimListener` | Stream trimmed | `Et` |
+| `ExpiredObjectListener` | Stream expired | `Ex` |
+| `DeletedObjectListener` | Stream deleted | `Eg` |
+
+---
+
+## Related Pages
+
+<CardGroup cols={2}>
+  <Card title="Objects" href="/data-structures/objects">
+    RBucket, RJsonBucket, RGeo, RBitSet, RBloomFilter, RHyperLogLog, RRateLimiter.
+  </Card>
+  <Card title="Collections" href="/data-structures/collections">
+    Map, Set, List, TimeSeries, VectorSet, and JSON Store.
+  </Card>
+  <Card title="Counters" href="/data-structures/counters">
+    AtomicLong, AtomicDouble, LongAdder, DoubleAdder, and ID generator.
+  </Card>
+</CardGroup>

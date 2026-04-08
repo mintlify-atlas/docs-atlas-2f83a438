@@ -1,0 +1,105 @@
+{
+  "projectType": "sdk-library",
+  "projectName": "Redisson",
+  "projectDescription": "Redisson is a Java client and Real-Time Data Platform for Valkey and Redis, providing over 50 distributed Java objects, collections, services, locks, and framework integrations via Sync/Async/RxJava/Reactive APIs.",
+  "theme": "maple",
+  "primaryColor": "#040404",
+  "lightColor": "#bc1c21",
+  "darkColor": "#d48c94",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "getting-started",
+              "configuration"
+            ]
+          },
+          {
+            "group": "Data Structures",
+            "pages": [
+              "data-structures/objects",
+              "data-structures/collections",
+              "data-structures/queues",
+              "data-structures/counters"
+            ]
+          },
+          {
+            "group": "Distributed Services",
+            "pages": [
+              "services/locks-and-synchronizers",
+              "services/publish-subscribe",
+              "services/distributed-services",
+              "services/transactions",
+              "services/pipelining"
+            ]
+          },
+          {
+            "group": "Integrations",
+            "pages": [
+              "integrations/spring",
+              "integrations/cache-api",
+              "integrations/microservices",
+              "integrations/web-session"
+            ]
+          },
+          {
+            "group": "Advanced",
+            "pages": [
+              "advanced/api-models",
+              "advanced/client-side-caching",
+              "advanced/observability",
+              "advanced/fault-tolerance"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Over 50 distributed Java objects and collections backed by Redis/Valkey",
+    "Distributed locks, semaphores, and synchronizers",
+    "Sync, Async, RxJava3, and Reactive Streams API support",
+    "Cache API implementations: Spring Cache, JCache (JSR-107), Hibernate, MyBatis, Quarkus, Micronaut",
+    "Spring Boot Starter, Spring Data Redis, Spring Session, Spring Cloud Stream integration",
+    "Microservices integration: Quarkus, Micronaut, Helidon",
+    "Web session management: Apache Tomcat, Spring Session, Micronaut Session",
+    "Client-side caching with local cache support (Caffeine-based)",
+    "JSON datatype and JSON Store support",
+    "Distributed executor and scheduler services",
+    "MapReduce service",
+    "Multiple deployment modes: Single, Cluster, Sentinel, Replicated, Master-Slave, Proxy, Multi-Cluster",
+    "RediSearch / full-text search integration",
+    "Transaction support with ACID properties"
+  ],
+  "publicApiSurface": [
+    "RedissonClient - main sync/async API entry point",
+    "RedissonReactiveClient - Reactive Streams API entry point",
+    "RedissonRxClient - RxJava3 API entry point",
+    "RMap / RMapCache / RLocalCachedMap - distributed map implementations",
+    "RSet / RSetCache - distributed set implementations",
+    "RList - distributed list implementation",
+    "RQueue / RBlockingQueue / RDeque / RBlockingDeque - distributed queue implementations",
+    "RLock / RFairLock / RReadWriteLock / RMultiLock / RFencedLock - distributed locks",
+    "RSemaphore / RPermitExpirableSemaphore - distributed semaphores",
+    "RCountDownLatch - distributed countdown latch",
+    "RAtomicLong / RAtomicDouble / RLongAdder / RDoubleAdder - distributed counters",
+    "RTopic / RReliableTopic / RShardedTopic - pub/sub messaging",
+    "RBucket / RJsonBucket / RBinaryStream - object holders",
+    "RBloomFilter / RCuckooFilter - probabilistic data structures",
+    "RScoredSortedSet / RSortedSet / RLexSortedSet - sorted sets",
+    "RStream / RTimeSeries / RRingBuffer - stream and time series",
+    "RExecutorService / RScheduledExecutorService - distributed executors",
+    "RRemoteService - remote procedure calls",
+    "RLiveObjectService - Live Object (POJO to Redis mapping) service",
+    "RSearch - RediSearch / full-text search",
+    "RTransaction - ACID transactions",
+    "RBatch - command pipelining/batching",
+    "Config - programmatic and YAML-based configuration",
+    "RedissonNode - standalone Redisson node"
+  ]
+}

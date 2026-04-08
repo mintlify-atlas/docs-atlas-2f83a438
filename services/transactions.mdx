@@ -1,0 +1,175 @@
+---
+title: "Transactions"
+description: "ACID transactions across multiple Redisson objects using pessimistic locking and a write-ahead change list committed atomically to Redis or Valkey."
+---
+
+Redisson supports multi-object ACID transactions for a subset of distributed objects. Transactions use write locks for write operations and accumulate changes in memory until `commit()` is called, at which point all changes are flushed atomically. If any error occurs, `rollback()` releases all held locks and discards the pending changes.
+
+## Supported objects
+
+The following Redisson objects can participate in a transaction:
+
+- `RMap`
+- `RMapCache`
+- `RLocalCachedMap`
+- `RSet`
+- `RSetCache`
+- `RBucket`
+
+## Isolation level
+
+Transactions use **READ\_COMMITTED** isolation. Uncommitted changes from a transaction are not visible to other threads or JVM instances until `commit()` completes.
+
+## Transaction options
+
+```java
+TransactionOptions options = TransactionOptions.defaults()
+
+    // Synchronization timeout between Redis master and its replicas.
+    // Default: 5000 ms
+    .syncSlavesTimeout(5, TimeUnit.SECONDS)
+
+    // Response timeout for each Redis command within the transaction.
+    // Default: 3000 ms
+    .responseTimeout(3, TimeUnit.SECONDS)
+
+    // Interval between retry attempts if the transaction could not be sent.
+    // Default: 1500 ms
+    .retryInterval(2, TimeUnit.SECONDS)
+
+    // Number of retry attempts to send the transaction.
+    // Default: 3
+    .retryAttempts(3)
+
+    // Maximum time the transaction may remain open before auto-rollback.
+    // Default: 5000 ms
+    .timeout(5, TimeUnit.SECONDS);
+```
+
+## Sync and Async usage
+
+<Tabs>
+  <Tab title="Sync">
+    ```java
+    RedissonClient redisson = Redisson.create(config);
+    RTransaction transaction = redisson.createTransaction(TransactionOptions.defaults());
+
+    RMap<String, String> map = transaction.getMap("myMap");
+    map.put("1", "2");
+    String value = map.get("3");
+
+    RSet<String> set = transaction.getSet("mySet");
+    set.add(value);
+
+    try {
+        transaction.commit();
+    } catch (TransactionException e) {
+        transaction.rollback();
+    }
+    ```
+  </Tab>
+  <Tab title="Async">
+    ```java
+    RedissonClient redisson = Redisson.create(config);
+    RTransaction transaction = redisson.createTransaction(TransactionOptions.defaults());
+
+    RMap<String, String> map = transaction.getMap("myMap");
+    map.put("1", "2");
+    String value = map.get("3");
+
+    RSet<String> set = transaction.getSet("mySet");
+    set.add(value);
+
+    RFuture<Void> future = transaction.commitAsync();
+    future.exceptionally(exception -> {
+        transaction.rollbackAsync();
+        return null;
+    });
+    ```
+  </Tab>
+  <Tab title="Reactive">
+    ```java
+    RedissonReactiveClient redisson = Redisson.create(config).reactive();
+    RTransactionReactive transaction = redisson.createTransaction(TransactionOptions.defaults());
+
+    RMapReactive<String, String> map = transaction.getMap("myMap");
+    map.put("1", "2");
+    Mono<String> mapGet = map.get("3");
+
+    RSetReactive<String> set = transaction.getSet("mySet");
+    // chain set.add(value) after mapGet resolves in production code
+
+    Mono<Void> mono = transaction.commit();
+    mono.onErrorResume(exception -> transaction.rollback());
+    ```
+  </Tab>
+</Tabs>
+
+## Cluster usage
+
+In a Redis or Valkey cluster, all keys accessed within a transaction must reside on the same cluster slot. Use **hash tags** (the `{…}` notation) to force keys onto the same slot:
+
+<Warning>
+Omitting hash tags in a cluster transaction causes Redis to return a `CROSSSLOT` error and the transaction will fail.
+</Warning>
+
+```java
+RTransaction transaction = redisson.createTransaction(TransactionOptions.defaults());
+
+// {user:1} hash tag ensures both keys land on the same slot
+RMap<String, String> map = transaction.getMap("myMap{user:1}");
+map.put("1", "2");
+String value = map.get("3");
+
+RSet<String> set = transaction.getSet("mySet{user:1}");
+set.add(value);
+
+transaction.commit();
+```
+
+## XA transactions (Redisson PRO)
+
+Redisson PRO provides an `RXAResource` that implements `javax.transaction.xa.XAResource`, enabling participation in JTA-managed global transactions:
+
+```java
+// transaction obtained from a JTA-compatible transaction manager
+Transaction globalTransaction = transactionManager.getTransaction();
+
+RXAResource xaResource = redisson.getXAResource();
+globalTransaction.enlistResource(xaResource);
+
+RTransaction transaction = xaResource.getTransaction();
+RBucket<String> bucket = transaction.getBucket("myBucket");
+bucket.set("simple");
+
+RMap<String, String> map = transaction.getMap("myMap");
+map.put("myKey", "myValue");
+
+transactionManager.commit();
+```
+
+<Note>
+The XA transaction also uses **READ\_COMMITTED** isolation and requires the same hash tag rules in cluster environments.
+</Note>
+
+## Spring transaction manager
+
+Redisson integrates with Spring's `PlatformTransactionManager`. See the Spring integration documentation for setup details.
+
+## Error handling
+
+| Exception | When thrown |
+|---|---|
+| `TransactionException` | Any error during `commit()` or `rollback()` |
+| Redis `CROSSSLOT` error | Keys in a cluster transaction span multiple slots (missing hash tags) |
+
+Always wrap `commit()` in a try/catch and call `rollback()` on failure to release held locks:
+
+```java
+try {
+    transaction.commit();
+} catch (TransactionException e) {
+    transaction.rollback();
+    throw e;
+}
+```

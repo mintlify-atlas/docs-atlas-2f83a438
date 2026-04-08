@@ -1,0 +1,141 @@
+---
+title: "Pipelining"
+description: "Batch multiple Redis or Valkey commands into a single network round trip using RBatch to reduce latency and improve throughput."
+---
+
+Command pipelining lets you send multiple Redis or Valkey commands in a single network call rather than one at a time. Redisson exposes this through the `RBatch` object. Instead of each command incurring a round-trip delay, all commands in the batch are dispatched together and their responses are received together — dramatically reducing total execution time for command-heavy workloads.
+
+<Tip>
+Pipelining is most effective when you need to issue many independent commands. If the commands must be atomic (all-or-nothing), use `ExecutionMode.IN_MEMORY_ATOMIC` or `REDIS_WRITE_ATOMIC`.
+</Tip>
+
+## Batch options
+
+Configure a batch before creating it:
+
+```java
+BatchOptions options = BatchOptions.defaults()
+
+    // Sets the execution mode (see table below)
+    .executionMode(ExecutionMode.IN_MEMORY)
+
+    // Tell Redis not to send reply data back — saves network traffic when
+    // you don't need the individual command results
+    .skipResult()
+
+    // Synchronize writes to 2 replica nodes with a 1-second timeout
+    .syncSlaves(2, 1, TimeUnit.SECONDS)
+
+    // Response timeout for the entire batch
+    .responseTimeout(2, TimeUnit.SECONDS)
+
+    // Retry interval between send attempts
+    .retryInterval(2, TimeUnit.SECONDS)
+
+    // Maximum number of send attempts
+    .retryAttempts(4);
+```
+
+### Execution modes
+
+| Mode | Storage | Atomicity | Notes |
+|---|---|---|---|
+| `IN_MEMORY` | Redisson client memory | No | Default. Commands collected locally and sent in one shot. |
+| `IN_MEMORY_ATOMIC` | Redisson client memory | Yes (single command) | Commands collected locally, executed atomically on Redis. |
+| `REDIS_WRITE_ATOMIC` | Redis | Yes | Commands stored in Redis and executed atomically as a single write command. |
+| `REDIS_READ_ATOMIC` | Redis | Yes | Commands stored in Redis and executed atomically as a single read command. |
+
+## Sync and Async usage
+
+<Tabs>
+  <Tab title="Sync / Async">
+    ```java
+    RBatch batch = redisson.createBatch(BatchOptions.defaults());
+
+    // queue commands on the batch — use the *Async variants
+    batch.getMap("test1").fastPutAsync("1", "2");
+    batch.getMap("test2").fastPutAsync("2", "3");
+    batch.getMap("test3").putAsync("2", "5");
+
+    RFuture<Long> future = batch.getAtomicLong("counter").incrementAndGetAsync();
+    batch.getAtomicLong("counter").incrementAndGetAsync();
+
+    // access an individual result before execute() via the RFuture
+    future.whenComplete((res, exception) -> {
+        // res is the result of the first incrementAndGet
+    });
+
+    // synchronous execution
+    BatchResult res = batch.execute();
+
+    // or asynchronous execution
+    Future<BatchResult> resFuture = batch.executeAsync();
+
+    // retrieve results by index (in the order commands were added)
+    List<?> list = res.getResponses();
+    Long result = (Long) list.get(4); // 5th command result
+    int syncedSlaves = res.getSyncedSlaves();
+    ```
+  </Tab>
+  <Tab title="Reactive">
+    ```java
+    RedissonReactiveClient redisson = redissonClient.reactive();
+    RBatchReactive batch = redisson.createBatch(BatchOptions.defaults());
+
+    batch.getMap("test1").fastPut("1", "2");
+    batch.getMap("test2").fastPut("2", "3");
+    batch.getMap("test3").put("2", "5");
+
+    Mono<Long> commandMono = batch.getAtomicLong("counter").incrementAndGet();
+    batch.getAtomicLong("counter").incrementAndGet();
+
+    // subscribe to an individual command result
+    commandMono.doOnNext(res -> {
+        // individual result available here
+    }).subscribe();
+
+    // execute the batch
+    Mono<BatchResult<?>> resMono = batch.execute();
+    resMono.doOnNext(res -> {
+        List<?> list = res.getResponses();
+        Long result = (Long) list.get(4);
+    }).subscribe();
+    ```
+  </Tab>
+</Tabs>
+
+## Batch result
+
+After `execute()` returns, inspect results via `BatchResult`:
+
+```java
+BatchResult res = batch.execute();
+
+// ordered list of results, one per command in the batch
+List<?> responses = res.getResponses();
+
+// number of replica nodes that confirmed the write during this batch
+int slaves = res.getSyncedSlaves();
+```
+
+<Note>
+If `.skipResult()` is set in `BatchOptions`, `getResponses()` returns an empty list. Use `skipResult()` when you only care that the commands executed, not what they returned.
+</Note>
+
+## Cluster behavior
+
+In a Redis or Valkey cluster, `RBatch` automatically aggregates commands by their target node and dispatches each node's subset simultaneously (map/reduce style). Results from all nodes are merged into a single `BatchResult` list in the original command order.
+
+<Warning>
+Commands in a batch are not guaranteed to execute in strict order across different cluster nodes. If ordering between commands on different keys matters, use a transaction or issue the commands sequentially.
+</Warning>
+
+## When to use pipelining
+
+| Use case | Recommended approach |
+|---|---|
+| Fire many independent writes | `IN_MEMORY` (default) |
+| All-or-nothing multi-key writes | `IN_MEMORY_ATOMIC` |
+| Read many keys without caring about atomicity | `IN_MEMORY` |
+| Reduce network traffic, results unneeded | `IN_MEMORY` + `skipResult()` |
+| Atomic write with Redis-side storage | `REDIS_WRITE_ATOMIC` |

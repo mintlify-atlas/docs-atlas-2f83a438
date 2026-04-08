@@ -1,0 +1,196 @@
+---
+title: API models
+description: Redisson exposes four programming models — synchronous, asynchronous, reactive (Project Reactor), and RxJava3 — all backed by the same thread-safe client instances.
+---
+
+Redisson instances are fully thread-safe. The same `RedissonClient` can be shared across threads without any additional synchronization.
+
+Every data structure and service object Redisson exposes is available in all four API styles. You choose the model that fits your application architecture; you are not locked in to a single style.
+
+## Synchronous and asynchronous API
+
+The synchronous and asynchronous API is accessed through `RedissonClient`. Most Redisson objects extend both a synchronous interface and a corresponding `*Async` interface, so the same object can be used in either mode.
+
+```java
+// Obtain a client
+RedissonClient client = Redisson.create(config);
+
+// Synchronous — blocks the calling thread until the server responds
+RAtomicLong counter = client.getAtomicLong("myCounter");
+boolean updated = counter.compareAndSet(1, 401);
+```
+
+Async methods carry the `Async` suffix and return `RFuture<T>`, which extends `CompletionStage<T>` from the Java standard library:
+
+```java
+RAtomicLong counter = client.getAtomicLong("myCounter");
+RFuture<Boolean> future = counter.compareAndSetAsync(1, 401);
+```
+
+### Handling async results
+
+Because `RFuture` is a `CompletionStage`, the full suite of completion-stage combinators is available:
+
+```java
+// Handle both result and exception in one callback
+future.whenComplete((result, exception) -> {
+    if (exception != null) {
+        // handle error
+        return;
+    }
+    // handle result
+});
+
+// Or split into separate callbacks
+future.thenAccept(result -> {
+    // handle result
+}).exceptionally(exception -> {
+    // handle exception
+    return null;
+});
+```
+
+<Warning>
+  Do not perform blocking operations inside `RFuture` listeners. Listeners run
+  on Netty I/O threads. Blocking those threads causes delays in Redis/Valkey
+  request–response processing and can produce cascading timeouts.
+</Warning>
+
+When a listener must perform blocking work, delegate it to a separate executor using the `*Async` variants of the completion methods:
+
+```java
+Executor myExecutor = Executors.newCachedThreadPool();
+
+future.whenCompleteAsync((result, exception) -> {
+    // blocking work is safe here — runs on myExecutor, not a Netty thread
+}, myExecutor);
+
+// Or with separate callbacks
+future.thenAcceptAsync(result -> {
+    // blocking result handling
+}, myExecutor).exceptionallyAsync(exception -> {
+    // blocking error handling
+    return null;
+}, myExecutor);
+```
+
+## Reactive API
+
+The reactive API is accessed through `RedissonReactiveClient`, obtained from any `RedissonClient`:
+
+```java
+RedissonReactiveClient reactiveClient = redissonClient.reactive();
+```
+
+Redisson's reactive implementation is built on [Project Reactor](https://projectreactor.io), so every method returns a `Mono<T>` or `Flux<T>`. No value is computed or network call made until the publisher is subscribed.
+
+```java
+RedissonReactiveClient reactiveClient = redissonClient.reactive();
+
+RAtomicLongReactive atomicLong = reactiveClient.getAtomicLong("myCounter");
+
+Mono<Boolean> updateMono = atomicLong.compareAndSet(10, 91);
+Mono<Long>    getMono    = atomicLong.get();
+
+// Chain operations and subscribe
+updateMono
+    .then(getMono)
+    .doOnSuccess(value -> {
+        // called with the current counter value after the update
+    })
+    .subscribe();
+```
+
+<Note>
+  The `RedissonReactiveClient` instance is lightweight — it wraps the same
+  underlying connection pool as the parent `RedissonClient`. Creating one per
+  request is unnecessary; share a single instance.
+</Note>
+
+## RxJava3 API
+
+The RxJava3 API is accessed through `RedissonRxClient`, obtained from any `RedissonClient`:
+
+```java
+RedissonRxClient rxClient = redissonClient.rxJava();
+```
+
+Redisson's RxJava3 implementation is built on [RxJava3](https://github.com/ReactiveX/RxJava). Methods that return a single value use `Single<T>`; methods that return nothing use `Completable`; methods that return a stream use `Observable<T>` or `Flowable<T>`.
+
+```java
+RedissonRxClient rxClient = redissonClient.rxJava();
+
+RAtomicLongRx atomicLong = rxClient.getAtomicLong("myCounter");
+
+Single<Boolean> updateSingle = atomicLong.compareAndSet(10, 91);
+Single<Long>    getSingle    = atomicLong.get();
+
+updateSingle
+    .flatMap(updated -> getSingle)
+    .doOnSuccess(value -> {
+        // called with the current counter value after the update
+    })
+    .subscribe();
+```
+
+## Choosing an API model
+
+<Tabs>
+  <Tab title="Sync">
+    Best for straightforward request–response use cases where simplicity matters more than throughput. The calling thread blocks until the Redis/Valkey server responds.
+
+    ```java
+    RedissonClient client = Redisson.create(config);
+    RAtomicLong counter = client.getAtomicLong("visits");
+    long total = counter.incrementAndGet();
+    ```
+  </Tab>
+  <Tab title="Async">
+    Best for existing `CompletableFuture`-based code or when you need to fire multiple commands concurrently without blocking threads.
+
+    ```java
+    RedissonClient client = Redisson.create(config);
+    RAtomicLong counter = client.getAtomicLong("visits");
+
+    RFuture<Long> future = counter.incrementAndGetAsync();
+    future.thenAccept(total -> System.out.println("Visits: " + total));
+    ```
+  </Tab>
+  <Tab title="Reactive">
+    Best for reactive applications using Project Reactor (Spring WebFlux, R2DBC, etc.).
+
+    ```java
+    RedissonReactiveClient client = redissonClient.reactive();
+    RAtomicLongReactive counter = client.getAtomicLong("visits");
+
+    Mono<Long> total = counter.incrementAndGet();
+    total.doOnSuccess(v -> System.out.println("Visits: " + v)).subscribe();
+    ```
+  </Tab>
+  <Tab title="RxJava">
+    Best for RxJava3-based applications (Android, RxJava-heavy back-ends).
+
+    ```java
+    RedissonRxClient client = redissonClient.rxJava();
+    RAtomicLongRx counter = client.getAtomicLong("visits");
+
+    Single<Long> total = counter.incrementAndGet();
+    total.doOnSuccess(v -> System.out.println("Visits: " + v)).subscribe();
+    ```
+  </Tab>
+</Tabs>
+
+<Columns cols={2}>
+  <Card title="Configuration" icon="sliders" href="/configuration">
+    Configure connection pools, codecs, serialization, and cluster topology.
+  </Card>
+  <Card title="Client-side caching" icon="database" href="/advanced/client-side-caching">
+    Cache reads locally to avoid round-trips to the server entirely.
+  </Card>
+  <Card title="Fault tolerance" icon="shield" href="/advanced/fault-tolerance">
+    Retry settings, reconnection strategies, and replica failover.
+  </Card>
+  <Card title="Observability" icon="chart-line" href="/advanced/observability">
+    Metrics, tracing, and event listeners for production monitoring.
+  </Card>
+</Columns>

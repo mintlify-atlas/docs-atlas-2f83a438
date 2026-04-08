@@ -1,97 +1,105 @@
 ---
-title: "Introduction"
-description: "Welcome to the new home for your documentation"
+title: "Redisson — Valkey & Redis Java Client"
+description: "The Real-Time Data Platform for Java. Over 50 distributed objects, collections, locks, and services built on top of Valkey and Redis."
 ---
 
-## Setting up
+Redisson is the most feature-rich Java client for [Valkey](https://valkey.io) and [Redis](https://redis.io). It goes beyond a simple connection client — Redisson provides a complete Real-Time Data Platform with distributed Java objects, collections, locks, services, and first-class integrations with Spring, Hibernate, Quarkus, Micronaut, and more.
 
-Get your documentation site up and running in minutes.
-
-<Card
-  title="Start here"
-  icon="rocket"
-  href="/quickstart"
-  horizontal
->
-  Follow our three step quickstart guide.
-</Card>
-
-## Make it yours
-
-Design a docs site that looks great and empowers your users.
-
-<Columns cols={2}>
-  <Card
-    title="Edit locally"
-    icon="pen-to-square"
-    href="/development"
-  >
-    Edit your docs locally and preview them in real time.
+<CardGroup cols={2}>
+  <Card title="Quick Start" icon="rocket" href="/getting-started">
+    Install Redisson and connect to Redis or Valkey in minutes. Includes Maven and Gradle setup.
   </Card>
-  <Card
-    title="Customize your site"
-    icon="palette"
-    href="/essentials/settings"
-  >
-    Customize the design and colors of your site to match your brand.
+  <Card title="Configuration" icon="gear" href="/configuration">
+    Configure Single, Cluster, Sentinel, Replicated, and Proxy modes. YAML and programmatic options.
   </Card>
-    <Card
-    title="Set up navigation"
-    icon="map"
-    href="/essentials/navigation"
-  >
-    Organize your docs to help users find what they need and succeed with your product.
+  <Card title="Data Structures" icon="database" href="/data-structures/collections">
+    Distributed Map, Set, List, Queue, SortedSet, Stream, TimeSeries, and more — all backed by Redis/Valkey.
   </Card>
-  <Card
-    title="API documentation"
-    icon="terminal"
-    href="/api-reference/introduction"
-  >
-    Auto-generate API documentation from OpenAPI specifications.
+  <Card title="Locks & Synchronizers" icon="lock" href="/services/locks-and-synchronizers">
+    Distributed Lock, FairLock, ReadWriteLock, Semaphore, and CountDownLatch for distributed systems.
   </Card>
-</Columns>
+  <Card title="Spring Integration" icon="leaf" href="/integrations/spring">
+    Spring Boot Starter, Spring Cache, Spring Session, Spring Data Redis, Spring Cloud Stream.
+  </Card>
+  <Card title="Cache API" icon="bolt" href="/integrations/cache-api">
+    JCache (JSR-107), Hibernate 2nd-level cache, MyBatis cache, Quarkus cache, Micronaut cache.
+  </Card>
+</CardGroup>
 
-## Create beautiful pages
+## What is Redisson?
 
-Everything you need to create world-class documentation.
+Redisson provides a familiar Java interface over Redis and Valkey data structures. Instead of working with low-level Redis commands, you work with standard Java types:
 
-<Columns cols={2}>
-  <Card
-    title="Write with MDX"
-    icon="pen-fancy"
-    href="/essentials/markdown"
-  >
-    Use MDX to style your docs pages.
-  </Card>
-  <Card
-    title="Code samples"
-    icon="code"
-    href="/essentials/code"
-  >
-    Add sample code to demonstrate how to use your product.
-  </Card>
-  <Card
-    title="Images"
-    icon="image"
-    href="/essentials/images"
-  >
-    Display images and other media.
-  </Card>
-  <Card
-    title="Reusable snippets"
-    icon="recycle"
-    href="/essentials/reusable-snippets"
-  >
-    Write once and reuse across your docs.
-  </Card>
-</Columns>
+- `RMap<K, V>` implements `java.util.concurrent.ConcurrentMap`
+- `RLock` implements `java.util.concurrent.locks.Lock`
+- `RExecutorService` implements `java.util.concurrent.ExecutorService`
+- `RList<V>` implements `java.util.List`
 
-## Need inspiration?
+All objects support **Sync**, **Async**, **RxJava3**, and **Reactive Streams** APIs with zero configuration change.
 
-<Card
-  title="See complete examples"
-  icon="stars"
-  href="https://mintlify.com/customers"
->
-  Browse our showcase of exceptional documentation sites.
-</Card>
+## Key capabilities
+
+<CardGroup cols={3}>
+  <Card title="50+ Data Structures" icon="layer-group">
+    Maps, Sets, Lists, Queues, Sorted Sets, Bloom Filters, HyperLogLog, Time Series, Streams, and more.
+  </Card>
+  <Card title="Distributed Coordination" icon="arrows-spin">
+    Locks, Semaphores, CountDownLatch, Rate Limiter, AtomicLong — all distributed and fault-tolerant.
+  </Card>
+  <Card title="Pub/Sub Messaging" icon="tower-broadcast">
+    Topic, Reliable Topic, Sharded Topic, and Pattern Topic for real-time event streaming.
+  </Card>
+  <Card title="Multiple API Styles" icon="code">
+    Use Sync, Async (CompletionStage), RxJava3, or Project Reactor — switch any time without changing object definitions.
+  </Card>
+  <Card title="Framework Integrations" icon="puzzle-piece">
+    First-class support for Spring Boot, Hibernate, JCache, Quarkus, Micronaut, and Helidon.
+  </Card>
+  <Card title="All Deployment Modes" icon="server">
+    Single, Cluster, Sentinel, Replicated, Master-Slave, Proxy, Multi-Cluster, and Multi-Sentinel.
+  </Card>
+</CardGroup>
+
+## Get started in 3 steps
+
+<Steps>
+  <Step title="Add the dependency">
+    Add Redisson to your Maven or Gradle project. See [Getting Started](/getting-started) for full instructions.
+    ```xml pom.xml
+    <dependency>
+       <groupId>org.redisson</groupId>
+       <artifactId>redisson</artifactId>
+       <version>3.45.0</version>
+    </dependency>
+    ```
+  </Step>
+  <Step title="Create a client">
+    Connect to your Redis or Valkey instance using the `Config` API.
+    ```java
+    Config config = new Config();
+    config.useSingleServer().setAddress("redis://127.0.0.1:6379");
+    RedissonClient redisson = Redisson.create(config);
+    ```
+  </Step>
+  <Step title="Use distributed objects">
+    Work with distributed data structures using the familiar Java API.
+    ```java
+    // Distributed map
+    RMap<String, String> users = redisson.getMap("users");
+    users.put("alice", "Alice Smith");
+
+    // Distributed lock
+    RLock lock = redisson.getLock("myLock");
+    lock.lock();
+    try {
+        // critical section
+    } finally {
+        lock.unlock();
+    }
+    ```
+  </Step>
+</Steps>
+
+<Tip>
+  Looking for enterprise features like local cache, data partitioning, and ultra-fast read/write? Check out [Redisson PRO](https://redisson.pro/feature-comparison.html).
+</Tip>

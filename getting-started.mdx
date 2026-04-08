@@ -1,0 +1,315 @@
+---
+title: "Getting started"
+description: "Install Redisson and make your first connection to Redis or Valkey in minutes."
+---
+
+This guide walks you through adding Redisson to a Java project, creating a client connection, and using your first distributed objects.
+
+<Steps>
+
+<Step title="Add the dependency">
+
+Choose between the Community Edition (Apache 2.0) and Redisson PRO.
+
+<CodeGroup>
+
+```xml Maven — Community Edition
+<dependency>
+   <groupId>org.redisson</groupId>
+   <artifactId>redisson</artifactId>
+   <version>3.45.0</version>
+</dependency>
+```
+
+```groovy Gradle — Community Edition
+implementation 'org.redisson:redisson:3.45.0'
+```
+
+```xml Maven — Redisson PRO
+<dependency>
+   <groupId>pro.redisson</groupId>
+   <artifactId>redisson</artifactId>
+   <version>3.45.0</version>
+</dependency>
+```
+
+```groovy Gradle — Redisson PRO
+implementation 'pro.redisson:redisson:3.45.0'
+```
+
+</CodeGroup>
+
+<Note>
+  Redisson PRO requires a license key. See [license key configuration](/configuration#license-key-configuration) for setup instructions.
+</Note>
+
+</Step>
+
+<Step title="Create a Config object">
+
+Choose the connection mode that matches your Redis or Valkey deployment. Use `redis://` for Redis, `valkey://` for Valkey, `rediss://` for Redis SSL, and `valkeys://` for Valkey SSL.
+
+<Tabs>
+  <Tab title="Single">
+    ```java
+    // Connects to 127.0.0.1:6379 by default
+    RedissonClient redisson = Redisson.create();
+
+    // Or with explicit address
+    Config config = new Config();
+    config.useSingleServer()
+          .setAddress("redis://myredisserver:6379");
+    RedissonClient redisson = Redisson.create(config);
+    ```
+  </Tab>
+  <Tab title="Cluster">
+    ```java
+    Config config = new Config();
+    config.useClusterServers()
+          .setScanInterval(2000) // cluster topology scan interval in milliseconds
+          // use "redis://" for Redis, "valkey://" for Valkey
+          // use "rediss://" for Redis SSL, "valkeys://" for Valkey SSL
+          .addNodeAddress("redis://127.0.0.1:7000", "redis://127.0.0.1:7001")
+          .addNodeAddress("redis://127.0.0.1:7002");
+
+    RedissonClient redisson = Redisson.create(config);
+    ```
+  </Tab>
+  <Tab title="Sentinel">
+    ```java
+    Config config = new Config();
+    config.useSentinelServers()
+          .setMasterName("mymaster")
+          .addSentinelAddress("redis://127.0.0.1:26389", "redis://127.0.0.1:26379")
+          .addSentinelAddress("redis://127.0.0.1:26319");
+
+    RedissonClient redisson = Redisson.create(config);
+    ```
+  </Tab>
+  <Tab title="Replicated">
+    ```java
+    Config config = new Config();
+    config.useReplicatedServers()
+          .setScanInterval(2000) // master node change scan interval in milliseconds
+          .addNodeAddress("redis://127.0.0.1:7000", "redis://127.0.0.1:7001")
+          .addNodeAddress("redis://127.0.0.1:7002");
+
+    RedissonClient redisson = Redisson.create(config);
+    ```
+  </Tab>
+  <Tab title="Master-Slave">
+    ```java
+    Config config = new Config();
+    config.useMasterSlaveServers()
+          .setMasterAddress("redis://127.0.0.1:6379")
+          .addSlaveAddress("redis://127.0.0.1:6389", "redis://127.0.0.1:6332")
+          .addSlaveAddress("redis://127.0.0.1:6399");
+
+    RedissonClient redisson = Redisson.create(config);
+    ```
+  </Tab>
+  <Tab title="YAML file">
+    ```java
+    // Read configuration from a YAML file
+    Config config = Config.fromYAML(new File("config-file.yaml"));
+    RedissonClient redisson = Redisson.create(config);
+    ```
+  </Tab>
+</Tabs>
+
+See [configuration](/configuration) for all supported modes, settings, and YAML format examples.
+
+</Step>
+
+<Step title="Create a Redisson client">
+
+`RedissonClient` is the entry point for all distributed objects. You can also create Reactive and RxJava clients from the same instance — they share the same connection pool.
+
+```java
+// Sync and Async API
+RedissonClient redisson = Redisson.create(config);
+
+// Reactive Streams API (Project Reactor)
+RedissonReactiveClient redissonReactive = redisson.reactive();
+
+// RxJava3 API
+RedissonRxClient redissonRx = redisson.rxJava();
+```
+
+<Tip>
+  Use a single `RedissonClient` per application. It is thread-safe and manages an internal connection pool. Creating multiple instances wastes connections.
+</Tip>
+
+</Step>
+
+<Step title="Use distributed objects">
+
+Once you have a client, use it to get references to distributed objects. The objects are backed by Redis or Valkey but behave like standard Java types.
+
+<Tabs>
+  <Tab title="Sync">
+    ```java
+    // ConcurrentMap backed by Redis/Valkey
+    RMap<String, String> map = redisson.getMap("myMap");
+    map.put("key", "value");
+    String value = map.get("key");
+
+    // Distributed lock
+    RLock lock = redisson.getLock("myLock");
+    lock.lock();
+    try {
+        // critical section
+    } finally {
+        lock.unlock();
+    }
+
+    // Blocking queue
+    RBlockingQueue<String> queue = redisson.getBlockingQueue("myQueue");
+    queue.offer("task1");
+    String task = queue.take(); // blocks until an element is available
+
+    // Executor service
+    RExecutorService executor = redisson.getExecutorService("myExecutorService");
+    ```
+  </Tab>
+  <Tab title="Async">
+    ```java
+    // Async map operations return CompletionStage
+    RMap<String, String> map = redisson.getMap("myMap");
+    CompletionStage<String> putFuture = map.putAsync("key", "value");
+    CompletionStage<String> getFuture = map.getAsync("key");
+
+    // Async lock
+    RLock lock = redisson.getLock("myLock");
+    CompletionStage<Void> lockFuture = lock.lockAsync();
+    lockFuture.thenRun(() -> {
+        // critical section
+        lock.unlockAsync();
+    });
+    ```
+  </Tab>
+  <Tab title="Reactive">
+    ```java
+    // Reactive map using Project Reactor
+    RMapReactive<String, String> map = redissonReactive.getMap("myMap");
+    Mono<String> putMono = map.put("key", "value");
+    Mono<String> getMono = map.get("key");
+
+    // Reactive lock
+    RLockReactive lock = redissonReactive.getLock("myLock");
+    Mono<Void> lockMono = lock.lock();
+    ```
+  </Tab>
+  <Tab title="RxJava3">
+    ```java
+    // RxJava3 map
+    RMapRx<String, String> map = redissonRx.getMap("myMap");
+    Single<String> putSingle = map.put("key", "value");
+    Maybe<String> getMaybe = map.get("key");
+
+    // RxJava3 lock
+    RLockRx lock = redissonRx.getLock("myLock");
+    Completable lockCompletable = lock.lock();
+    ```
+  </Tab>
+</Tabs>
+
+</Step>
+
+<Step title="Use client-side caching (optional)">
+
+For high-read workloads, use `RLocalCachedMap` to cache data in the JVM and reduce round-trips to Redis or Valkey:
+
+```java
+RLocalCachedMap<String, String> localCachedMap = redisson.getLocalCachedMap(
+    LocalCachedMapOptions.<String, String>name("myMap")
+        .cacheSize(1000)
+        .timeToLive(Duration.ofMinutes(10))
+);
+
+localCachedMap.put("key", "value");
+// Subsequent reads served from local cache
+String value = localCachedMap.get("key");
+```
+
+</Step>
+
+<Step title="Shut down the client">
+
+Always shut down the `RedissonClient` when your application exits to release connections cleanly:
+
+```java
+redisson.shutdown();
+```
+
+</Step>
+
+</Steps>
+
+## Available object types
+
+Over 50 Redis and Valkey based objects are available. A few examples:
+
+```java
+// Objects
+RBucket<MyObject> bucket = redisson.getBucket("myObject");
+RJsonBucket<MyObject> jsonBucket = redisson.getJsonBucket("myJson", new JacksonCodec<>(MyObject.class));
+RBitSet bitSet = redisson.getBitSet("myBitSet");
+RHyperLogLog<String> hll = redisson.getHyperLogLog("myHLL");
+RRateLimiter rateLimiter = redisson.getRateLimiter("myRateLimiter");
+
+// Collections
+RMap<String, String> map = redisson.getMap("myMap");
+RSet<String> set = redisson.getSet("mySet");
+RList<String> list = redisson.getList("myList");
+RSortedSet<String> sortedSet = redisson.getSortedSet("mySortedSet");
+RScoredSortedSet<String> scoredSortedSet = redisson.getScoredSortedSet("myScoredSortedSet");
+
+// Queues
+RQueue<String> queue = redisson.getQueue("myQueue");
+RDeque<String> deque = redisson.getDeque("myDeque");
+RBlockingQueue<String> blockingQueue = redisson.getBlockingQueue("myBlockingQueue");
+
+// Counters
+RAtomicLong atomicLong = redisson.getAtomicLong("myAtomicLong");
+RAtomicDouble atomicDouble = redisson.getAtomicDouble("myAtomicDouble");
+RLongAdder longAdder = redisson.getLongAdder("myLongAdder");
+
+// Locks and synchronizers
+RLock lock = redisson.getLock("myLock");
+RLock fairLock = redisson.getFairLock("myFairLock");
+RReadWriteLock rwLock = redisson.getReadWriteLock("myRWLock");
+RSemaphore semaphore = redisson.getSemaphore("mySemaphore");
+RCountDownLatch latch = redisson.getCountDownLatch("myLatch");
+
+// Messaging
+RTopic topic = redisson.getTopic("myTopic");
+RReliableTopic reliableTopic = redisson.getReliableTopic("myReliableTopic");
+```
+
+<Note>
+  More code examples are available in the [redisson-examples](https://github.com/redisson/redisson-examples) repository on GitHub.
+</Note>
+
+## Framework integrations
+
+<CardGroup cols={2}>
+  <Card title="Spring Boot Starter" icon="leaf" href="/integrations/spring">
+    Auto-configure Redisson with Spring Boot using `redisson-spring-boot-starter`.
+  </Card>
+  <Card title="Spring Data Redis" icon="leaf" href="/integrations/spring">
+    Use Redisson as the connection factory for Spring Data Redis.
+  </Card>
+  <Card title="Quarkus" icon="fire" href="/integrations/microservices">
+    Native Quarkus integration with support for Quarkus Cache.
+  </Card>
+  <Card title="Micronaut" icon="circle" href="/integrations/microservices">
+    Micronaut integration with session and cache support.
+  </Card>
+  <Card title="Hibernate cache" icon="database" href="/integrations/cache-api">
+    Use Redisson as a Hibernate second-level cache provider.
+  </Card>
+  <Card title="JCache (JSR-107)" icon="bolt" href="/integrations/cache-api">
+    Standard JCache implementation backed by Redis or Valkey.
+  </Card>
+</CardGroup>

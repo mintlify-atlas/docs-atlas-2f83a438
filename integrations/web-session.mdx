@@ -1,0 +1,303 @@
+---
+title: "Web session management"
+description: "Use Redis or Valkey to store and distribute HTTP sessions with Apache Tomcat, Spring Session, and Micronaut Session via Redisson."
+---
+
+## Apache Tomcat session
+
+Redisson implements a Session Manager for Apache Tomcat that stores web sessions in Redis or Valkey. This enables non-sticky session management so any server in your cluster can handle any request without session loss.
+
+<Note>Supports Apache Tomcat 7.x through 11.x.</Note>
+
+### Setup
+
+<Steps>
+  <Step title="Add jars to TOMCAT_BASE/lib">
+    Download and place both jars in your `TOMCAT_BASE/lib` directory:
+
+    - `redisson-all-3.50.0.jar`
+    - The Tomcat-version-specific jar:
+
+    | Tomcat version | Jar |
+    |---|---|
+    | 7.x | `redisson-tomcat-7-3.50.0.jar` |
+    | 8.x | `redisson-tomcat-8-3.50.0.jar` |
+    | 9.x | `redisson-tomcat-9-3.50.0.jar` |
+    | 10.x | `redisson-tomcat-10-3.50.0.jar` |
+    | 11.x | `redisson-tomcat-11-3.50.0.jar` |
+
+    You can download these from Maven Central (`org.redisson` group ID).
+  </Step>
+
+  <Step title="Configure the session manager">
+    Add `RedissonSessionManager` to either the global context (`tomcat/conf/context.xml`) or a per-application context (`tomcat/conf/server.xml`):
+
+    ```xml
+    <Manager className="org.redisson.tomcat.RedissonSessionManager"
+             configPath="${catalina.base}/redisson.yaml"
+             readMode="REDIS"
+             updateMode="DEFAULT"
+             broadcastSessionEvents="false"
+             keyPrefix=""/>
+    ```
+  </Step>
+
+  <Step title="Create a Redisson config file">
+    Place your `redisson.yaml` at the path specified by `configPath`. Example for a single Redis node:
+
+    ```yaml
+    singleServerConfig:
+      address: "redis://127.0.0.1:6379"
+    threads: 16
+    nettyThreads: 32
+    ```
+  </Step>
+</Steps>
+
+### Session manager configuration reference
+
+| Attribute | Description | Default |
+|---|---|---|
+| `configPath` | Path to the Redisson YAML configuration file | — |
+| `readMode` | How session attributes are read. `REDIS` reads from Redis only; `MEMORY` caches locally and uses Redis pub/sub for updates | `REDIS` |
+| `updateMode` | When session attributes are written. `DEFAULT` writes on `Session.setAttribute`; `AFTER_REQUEST` batches writes until the request ends | `DEFAULT` |
+| `broadcastSessionEvents` | If `true`, `sessionCreated` and `sessionDestroyed` events are broadcast to all Tomcat instances, triggering all registered `HttpSessionListener`s | `false` |
+| `broadcastSessionUpdates` | If `true` and `readMode=MEMORY`, session updates are broadcast to all Tomcat instances | `true` |
+| `keyPrefix` | String prefix applied to all Redis keys. Useful for isolating multiple environments on the same Redis instance | `""` |
+
+### Shared Redisson instance (JNDI)
+
+When multiple Tomcat contexts share the same Redis setup, you can share one Redisson instance through JNDI to reduce resource usage.
+
+<Steps>
+  <Step title="Register the shared instance in server.xml">
+    ```xml
+    <GlobalNamingResources>
+        <Resource name="bean/redisson"
+                  auth="Container"
+                  factory="org.redisson.JndiRedissonFactory"
+                  configPath="${catalina.base}/conf/redisson.yaml"
+                  closeMethod="shutdown"/>
+    </GlobalNamingResources>
+    ```
+  </Step>
+
+  <Step title="Reference it from context.xml">
+    ```xml
+    <ResourceLink name="bean/redisson"
+                  global="bean/redisson"
+                  type="org.redisson.api.RedissonClient" />
+
+    <Manager className="org.redisson.tomcat.JndiRedissonSessionManager"
+             readMode="REDIS"
+             jndiName="bean/redisson" />
+    ```
+  </Step>
+</Steps>
+
+### Single Sign-On (SSO)
+
+To enable SSO across multiple applications on one or more Tomcat instances, add the following valve to the `<Host>` section of `tomcat/conf/server.xml`:
+
+```xml
+<Valve className="org.redisson.tomcat.RedissonSingleSignOn" />
+```
+
+---
+
+## Spring Session
+
+Redisson integrates with Spring Session by implementing `RedisConnectionFactory` and `ReactiveRedisConnectionFactory`. This allows Spring Session to use Redisson as the underlying client for Redis-backed session storage.
+
+<Note>The `notify-keyspace-events` setting on your Redis or Valkey server must include `Exg` for Spring Session integration to work correctly.</Note>
+
+### Setup
+
+<Steps>
+  <Step title="Add dependencies">
+    <CodeGroup>
+
+    ```xml Maven
+    <!-- Spring Session -->
+    <dependency>
+      <groupId>org.springframework.session</groupId>
+      <artifactId>spring-session-data-redis</artifactId>
+      <version>4.0.0</version>
+    </dependency>
+
+    <!-- Redisson Spring Data (Community Edition) -->
+    <dependency>
+       <groupId>org.redisson</groupId>
+       <artifactId>redisson-spring-data-40</artifactId>
+       <version>3.45.0</version>
+    </dependency>
+    ```
+
+    ```groovy Gradle
+    compile 'org.springframework.session:spring-session-data-redis:4.0.0'
+    compile 'org.redisson:redisson-spring-data-40:3.45.0'
+    ```
+
+    </CodeGroup>
+  </Step>
+
+  <Step title="Configure Spring HTTP Session">
+    ```java
+    @Configuration
+    @EnableRedisHttpSession
+    public class SessionConfig extends AbstractHttpSessionApplicationInitializer {
+
+         @Bean
+         public RedissonConnectionFactory redissonConnectionFactory(RedissonClient redisson) {
+             return new RedissonConnectionFactory(redisson);
+         }
+
+         @Bean(destroyMethod = "shutdown")
+         public RedissonClient redisson(@Value("classpath:/redisson.yaml") Resource configFile) throws IOException {
+            Config config = Config.fromYAML(configFile.getInputStream());
+            return Redisson.create(config);
+         }
+
+    }
+    ```
+  </Step>
+</Steps>
+
+### Spring WebFlux session
+
+For reactive applications, use `@EnableRedisWebSession` and extend `AbstractReactiveWebInitializer`:
+
+```java
+@Configuration
+@EnableRedisWebSession
+public class SessionConfig extends AbstractReactiveWebInitializer {
+
+     @Bean
+     public RedissonConnectionFactory redissonConnectionFactory(RedissonClient redisson) {
+         return new RedissonConnectionFactory(redisson);
+     }
+
+     @Bean(destroyMethod = "shutdown")
+     public RedissonClient redisson(@Value("classpath:/redisson.yaml") Resource configFile) throws IOException {
+        Config config = Config.fromYAML(configFile.getInputStream());
+        return Redisson.create(config);
+     }
+}
+```
+
+### Spring Boot configuration
+
+When using the Spring Boot Starter, you can configure session storage without a Java configuration class:
+
+```properties
+spring.session.store-type=redis
+spring.redis.redisson.file=classpath:redisson.yaml
+spring.session.timeout.seconds=900
+```
+
+### Local cache for sessions (Redisson PRO)
+
+Redisson PRO provides a near-cache implementation for Spring Session. The full session is cached locally on the Redisson side. Changes are propagated across instances via Redis pub/sub.
+
+<Steps>
+  <Step title="Add the Redisson Spring Session dependency">
+    <CodeGroup>
+
+    ```xml Maven
+    <dependency>
+       <groupId>pro.redisson</groupId>
+       <!-- for Spring Session v2.x.x - v2.1.x -->
+       <!-- <artifactId>redisson-spring-session-20</artifactId> -->
+       <!-- for Spring Session v2.2.x - v2.7.x -->
+       <!-- <artifactId>redisson-spring-session-22</artifactId> -->
+       <!-- for Spring Session v3.x.x - v3.2.x -->
+       <!-- <artifactId>redisson-spring-session-30</artifactId> -->
+       <!-- for Spring Session v3.3.x - v4.x.x -->
+       <artifactId>redisson-spring-session-33</artifactId>
+       <version>3.45.0</version>
+    </dependency>
+    ```
+
+    ```groovy Gradle
+    // for Spring Session v2.x.x - v2.1.x
+    // compile 'pro.redisson:redisson-spring-session-20:3.45.0'
+    // for Spring Session v2.2.x - v2.7.x
+    // compile 'pro.redisson:redisson-spring-session-22:3.45.0'
+    // for Spring Session v3.x.x - v3.2.x
+    // compile 'pro.redisson:redisson-spring-session-30:3.45.0'
+    // for Spring Session v3.3.x - v4.x.x
+    compile 'pro.redisson:redisson-spring-session-33:3.45.0'
+    ```
+
+    </CodeGroup>
+  </Step>
+
+  <Step title="Enable local cached session">
+    ```java
+    @Configuration
+    @EnableLocalCachedRedisSession
+    // or for WebFlux: @EnableLocalCachedRedisWebSession
+    public class SessionConfig extends AbstractHttpSessionApplicationInitializer {
+
+        @Bean
+        public RedissonConnectionFactory redissonConnectionFactory(RedissonClient redisson) {
+            return new RedissonConnectionFactory(redisson);
+        }
+
+        @Bean(destroyMethod = "shutdown")
+        public RedissonClient redisson(@Value("classpath:/redisson.yaml") Resource configFile) throws IOException {
+           Config config = Config.fromYAML(configFile.getInputStream());
+           return Redisson.create(config);
+        }
+
+    }
+    ```
+  </Step>
+</Steps>
+
+### `@EnableLocalCachedRedisSession` settings
+
+| Setting | Description | Default |
+|---|---|---|
+| `maxInactiveIntervalInSeconds` | Session idle timeout in seconds | `1800` |
+| `namespace` | Redis key prefix for session isolation across applications | `"spring:session"` |
+| `flushMode` | `ON_SAVE` (write on explicit save) or `IMMEDIATE` (write on each change) | `ON_SAVE` |
+| `saveMode` | Session save mode | `ON_SET_ATTRIBUTE` |
+| `cleanupCron` | Cron expression for expired session cleanup | `"0 * * * * *"` |
+| `broadcastSessionUpdates` | Publish session attribute changes to other instances via pub/sub | `true` |
+
+---
+
+## Micronaut Session
+
+Redisson provides a Micronaut `SessionStore` implementation using Redis or Valkey as the backend.
+
+### Setup
+
+<Steps>
+  <Step title="Add the dependency">
+    The session store is included in the `redisson-micronaut` dependency. See the [Micronaut integration](/integrations/microservices#micronaut) page for the full dependency setup.
+  </Step>
+
+  <Step title="Configure in application.yml">
+    ```yaml
+    micronaut:
+      session:
+        http:
+          redisson:
+            enabled: true
+            update-mode: "WRITE_BEHIND"
+            broadcast-session-updates: false
+    ```
+  </Step>
+</Steps>
+
+### Session configuration reference
+
+| Setting | Type | Description |
+|---|---|---|
+| `micronaut.session.http.redisson.enabled` | Boolean | Enables the Redis-backed session store |
+| `micronaut.session.http.redisson.key-prefix` | String | String prefix for all Redis keys |
+| `micronaut.session.http.redisson.codec` | Class | Data codec for session entries. Default: `Kryo5Codec` |
+| `micronaut.session.http.redisson.update-mode` | String | `WRITE_BEHIND` (async writes) or `AFTER_REQUEST` (write on `SessionStore.save()`). Default: `AFTER_REQUEST` |
+| `micronaut.session.http.redisson.broadcastSessionUpdates` | Boolean | Broadcast session updates to all Micronaut service instances |
